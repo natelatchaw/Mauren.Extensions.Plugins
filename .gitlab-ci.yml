@@ -1,0 +1,46 @@
+image: mcr.microsoft.com/dotnet/sdk:11.0
+
+variables:
+  CONFIGURATION: "Release"
+  PACKAGES_DIR: "packages"
+  NUGET_PACKAGES: "${CI_PROJECT_DIR}/.nuget/packages"
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "master"
+    - if: $CI_COMMIT_BRANCH == "master"
+
+cache:
+  key: "${CI_COMMIT_REF_SLUG}"
+  paths:
+    - .nuget/packages/
+
+stages:
+  - build
+  - publish
+
+build_and_pack:
+  stage: build
+  script:
+    - dotnet restore
+    - dotnet build --configuration "${CONFIGURATION}" --no-restore
+    - dotnet test --configuration "${CONFIGURATION}" --no-build --verbosity normal
+    - dotnet pack --configuration "${CONFIGURATION}" --no-build --output "${PACKAGES_DIR}"
+  artifacts:
+    when: on_success
+    expire_in: 1 week
+    paths:
+      - "${PACKAGES_DIR}/*.nupkg"
+
+publish_nuget:
+  stage: publish
+  needs:
+    - job: build_and_pack
+      artifacts: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == "master" && $CI_PIPELINE_SOURCE != "merge_request_event"
+  script:
+    - dotnet nuget push "${PACKAGES_DIR}/*.nupkg"
+        --source "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/nuget/index.json"
+        --api-key "${CI_JOB_TOKEN}"
+        --skip-duplicate
