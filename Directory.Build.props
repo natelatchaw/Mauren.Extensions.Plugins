@@ -1,8 +1,41 @@
 <Project>
   <PropertyGroup>
-    <Version>0.1.4</Version>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Configurations>Debug;Release</Configurations>
+
+    <!-- Package Identity & Discovery -->
+    <PackageId>$(MSBuildProjectName)</PackageId>
+    <Title>$(MSBuildProjectName)</Title>
+    <VersionPrefix>0.1.4</VersionPrefix>
     <Authors>Nathan Latchaw</Authors>
-    <RepositoryUrl>https://github.com/natelatchaw/Mauren.Extensions.Plugins</RepositoryUrl>
+    <Company>Mauren</Company>
+    <Product>$(MSBuildProjectName)</Product>
+    <Copyright>Copyright (c) 2026 Nathan Latchaw</Copyright>
+    <PackageTags>plugins;extensions;dependency-injection;assemblyloadcontext;dotnet</PackageTags>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+
+    <!-- Repository & Documentation -->
+    <PackageProjectUrl>https://gitlab.mauren.social/natelatchaw/mauren.extensions.plugins</PackageProjectUrl>
+    <RepositoryUrl>https://gitlab.mauren.social/natelatchaw/mauren.extensions.plugins.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile Condition="Exists('README.md')">README.md</PackageReadmeFile>
+
+    <!-- Reproducibility & Embedded Symbols -->
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITLAB_CI)' == 'true' or '$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <DebugType>embedded</DebugType>
   </PropertyGroup>
+
+  <ItemGroup>
+    <SourceLinkGitLabHost Include="gitlab.mauren.social" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('README.md')">
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
 </Project>

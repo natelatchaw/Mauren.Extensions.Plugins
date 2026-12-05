@@ -4,7 +4,8 @@ using System;
 namespace Mauren.Extensions.Plugins.Abstractions
 {
     /// <summary>
-    /// 
+    /// Defines how services are discovered within, and registered from, the
+    /// exported types of a loaded plugin.
     /// </summary>
     public interface IServiceRegistrationStrategy
     {

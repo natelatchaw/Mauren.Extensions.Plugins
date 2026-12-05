@@ -6,15 +6,25 @@ using System.Reflection;
 
 namespace Mauren.Extensions.Plugins.Strategies
 {
+    /// <summary>
+    /// The default <see cref="IServiceRegistrationStrategy"/>. Looks for a concrete class
+    /// whose name ends with <c>Startup</c> (case-insensitive), has a parameterless or
+    /// <see cref="IConfiguration"/> constructor, and exposes a public
+    /// <c>void ConfigureServices(IServiceCollection)</c> method.
+    /// </summary>
     public class StartupClass(IConfiguration configuration) : IServiceRegistrationStrategy
     {
+        /// <inheritdoc/>
         public Predicate<Type> ProvidesServices => (Type type) =>
         {
             // If the type's name does not end in 'Startup'
             if (type.Name.EndsWith("Startup", StringComparison.OrdinalIgnoreCase) is false)
                 return false;
 
-            ConstructorInfo[] cs = type.GetConstructors();
+            // If the type is not a class or is abstract
+            if (!type.IsClass || type.IsAbstract)
+                return false;
+
             ConstructorInfo? constructorInfo = type.GetConstructor([typeof(IConfiguration)]) ?? type.GetConstructor(Type.EmptyTypes);
             if (constructorInfo is null)
                 return false;
@@ -29,13 +39,10 @@ namespace Mauren.Extensions.Plugins.Strategies
             if (methodInfo is null || methodInfo.ReturnType != typeof(void))
                 return false;
 
-            // If the type is not a class or is abstract
-            if (!type.IsClass || type.IsAbstract)
-                return false;
-
             return true;
         };
 
+        /// <inheritdoc/>
         public void Apply(Type type, IServiceCollection services)
         {
             Object? instance;
@@ -49,10 +56,10 @@ namespace Mauren.Extensions.Plugins.Strategies
             }
             else
             {
-                throw new Exception($"Could not determine appropriate constructor for {type.FullName}");
+                throw new InvalidOperationException($"Could not determine appropriate constructor for {type.FullName}");
             }
-            // If the instance is not a manifest, skip
-            if (instance is not Object startup)
+
+            if (instance is null)
                 return;
 
             String methodName = "ConfigureServices";
@@ -63,8 +70,9 @@ namespace Mauren.Extensions.Plugins.Strategies
             // If the instance does not have a ConfigureServices method
             if (type.GetMethod(methodName, methodBindingFlags, methodBinder, methodTypes, methodModifiers) is not MethodInfo methodInfo)
                 return;
+
             // Invoke the ConfigureServices method
-            Object? _ = methodInfo.Invoke(instance, [services]);
+            methodInfo.Invoke(instance, [services]);
         }
     }
 }

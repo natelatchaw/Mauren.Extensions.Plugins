@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -60,9 +61,59 @@ namespace Mauren.Extensions.Plugins
         private readonly ConcurrentDictionary<String, IPluginContext<TContract>> _registry = new();
 
         /// <inheritdoc/>
-        public event EventHandler<IPluginContext<TContract>>? PluginLoaded;
+        public IReadOnlyCollection<IPluginContext<TContract>> Plugins => _registry.Values.ToArray();
+
+        /// <summary>
+        /// Serializes load and unload operations (and their handler notifications), so that
+        /// handlers never observe overlapping notifications.
+        /// </summary>
+        private readonly SemaphoreSlim _gate = new(1, 1);
+
+        /// <summary>
+        /// Guards modifications of <see cref="_handlers"/>.
+        /// </summary>
+        private readonly Lock _handlersLock = new();
+
+        /// <summary>
+        /// The subscribed lifecycle handlers, in subscription order. The array is replaced, never
+        /// modified, so it can be enumerated without locking.
+        /// </summary>
+        private volatile IPluginLifecycleHandler<TContract>[] _handlers = [];
+
         /// <inheritdoc/>
-        public event EventHandler<IPluginContext<TContract>>? PluginUnloaded;
+        public IDisposable Subscribe(IPluginLifecycleHandler<TContract> handler)
+        {
+            ArgumentNullException.ThrowIfNull(handler);
+
+            lock (_handlersLock)
+            {
+                _handlers = [.. _handlers, handler];
+            }
+
+            return new Subscription(this, handler);
+        }
+
+        private void Unsubscribe(IPluginLifecycleHandler<TContract> handler)
+        {
+            lock (_handlersLock)
+            {
+                Int32 index = Array.IndexOf(_handlers, handler);
+                if (index < 0) return;
+
+                _handlers = [.. _handlers[..index], .. _handlers[(index + 1)..]];
+            }
+        }
+
+        private sealed class Subscription(PluginLoader<TContract> loader, IPluginLifecycleHandler<TContract> handler) : IDisposable
+        {
+            private Int32 _disposed;
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                    loader.Unsubscribe(handler);
+            }
+        }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="PluginLoader{TContract}"/> class.
@@ -117,17 +168,61 @@ namespace Mauren.Extensions.Plugins
         {
             try
             {
-                // Create a plugin context for the provided file
+                // Create a plugin context for the provided file (the slow part, so done outside the gate)
                 IPluginContext<TContract> context = CreatePluginContext(file);
 
-                // Add or update the plugin context in the registry
-                _registry.AddOrUpdate(context.Id, context, (String _, IPluginContext<TContract> _) => context);
+                try
+                {
+                    await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Cancelled before registration; release what was just created
+                    await ReleaseAsync(context).ConfigureAwait(false);
+                    throw;
+                }
 
-                // Invoke the plugin loaded event
-                PluginLoaded?.Invoke(this, context);
+                try
+                {
+                    // Add the plugin context to the registry, capturing any context it replaces
+                    IPluginContext<TContract>? previous = null;
+                    _registry.AddOrUpdate(context.Id, context, (String _, IPluginContext<TContract> existing) =>
+                    {
+                        previous = existing;
+                        return context;
+                    });
 
-                // Return a task with the plugin context's identifier
-                return context.Id;
+                    // If a plugin with the same id was already loaded (a reload), tear it down completely
+                    // (unloading notification, provider disposal, load context unload) before announcing its replacement
+                    if (previous is not null)
+                    {
+                        if (_logger.IsEnabled(LogLevel.Information))
+                            _logger.Log(LogLevel.Information, "Replacing already loaded plugin '{id}'", context.Id);
+
+                        await TearDownAsync(previous, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    // Notify the lifecycle handlers
+                    foreach (IPluginLifecycleHandler<TContract> handler in _handlers)
+                    {
+                        try
+                        {
+                            await handler.OnLoadedAsync(context, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (Exception exception)
+                        {
+                            if (_logger.IsEnabled(LogLevel.Error))
+                                _logger.Log(LogLevel.Error, exception, "A plugin lifecycle handler failed to handle the load of plugin '{id}'", context.Id);
+                        }
+                    }
+
+                    // Return a task with the plugin context's identifier
+                    return context.Id;
+                }
+                finally
+                {
+                    _gate.Release();
+                }
             }
             catch (Exception exception)
             {
@@ -144,36 +239,94 @@ namespace Mauren.Extensions.Plugins
         {
             try
             {
-                // Try to remove the plugin context referenced by the provided id from the registry
-                if (_registry.TryRemove(id, out IPluginContext<TContract>? pluginContext) is false)
-                    throw new InvalidOperationException($"Could not find registered plugin context '{id}'");
-
-                // Invoke the plugin unloaded event
-                PluginUnloaded?.Invoke(this, pluginContext);
-
-                // If the plugin context's provider is async disposable
-                if (pluginContext.Provider is IAsyncDisposable asyncDisposable)
+                await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
                 {
-                    // Dispose the plugin context's provider
-                    await asyncDisposable.DisposeAsync();
-                }
-                // If the plugin context's provider is disposable
-                if (pluginContext.Provider is IDisposable disposable)
-                {
-                    // Dispose the plugin context's provider
-                    disposable.Dispose();
-                }
+                    // Try to remove the plugin context referenced by the provided id from the registry
+                    if (_registry.TryRemove(id, out IPluginContext<TContract>? pluginContext) is false)
+                        throw new InvalidOperationException($"Could not find registered plugin context '{id}'");
 
-                // Unload the plugin context's assembly load context
-                pluginContext.Context.Unload();
+                    // Tear down the plugin context
+                    await TearDownAsync(pluginContext, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _gate.Release();
+                }
             }
             catch (Exception exception)
             {
                 if (_logger.IsEnabled(LogLevel.Warning))
                     _logger.Log(LogLevel.Warning, exception, "Failed to unload plugin context with id '{id}'", id);
 
-                // Return null
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Notifies handlers that a plugin is unloading, then disposes the plugin's service
+        /// provider and unloads its <see cref="AssemblyLoadContext"/>.
+        /// </summary>
+        /// 
+        /// <remarks>
+        /// Handlers are notified (and have finished handling the notification) before anything is
+        /// disposed, so they can safely use the plugin's services while shutting down. The plugin
+        /// is always released, even if a handler fails or the operation was cancelled.
+        /// </remarks>
+        /// 
+        /// <param name="pluginContext">
+        /// The plugin context to tear down. It must no longer be present in the registry.
+        /// </param>
+        /// 
+        /// <param name="cancellationToken">
+        /// A token passed on to the handlers.
+        /// </param>
+        private async Task TearDownAsync(IPluginContext<TContract> pluginContext, CancellationToken cancellationToken)
+        {
+            // Notify the lifecycle handlers in the reverse of the order they subscribed
+            IPluginLifecycleHandler<TContract>[] handlers = _handlers;
+            for (Int32 index = handlers.Length - 1; index >= 0; index--)
+            {
+                try
+                {
+                    await handlers[index].OnUnloadingAsync(pluginContext, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    if (_logger.IsEnabled(LogLevel.Error))
+                        _logger.Log(LogLevel.Error, exception, "A plugin lifecycle handler failed to handle the unload of plugin '{id}'", pluginContext.Id);
+                }
+            }
+
+            await ReleaseAsync(pluginContext).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Disposes the plugin's service provider and unloads its <see cref="AssemblyLoadContext"/>.
+        /// </summary>
+        /// 
+        /// <param name="pluginContext">
+        /// The plugin context to release.
+        /// </param>
+        private static async Task ReleaseAsync(IPluginContext<TContract> pluginContext)
+        {
+            try
+            {
+                // Dispose the plugin context's provider
+                switch (pluginContext.Provider)
+                {
+                    case IAsyncDisposable asyncDisposable:
+                        await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                        break;
+                    case IDisposable disposable:
+                        disposable.Dispose();
+                        break;
+                }
+            }
+            finally
+            {
+                // Unload the plugin context's assembly load context, even if disposal failed
+                pluginContext.Context.Unload();
             }
         }
 
@@ -212,12 +365,23 @@ namespace Mauren.Extensions.Plugins
             if (_logger.IsEnabled(LogLevel.Information))
                 _logger.Log(LogLevel.Information, "Scanning directory '{path}' for {contract} plugins", subpath, typeof(TContract).Name);
 
-            // Enumerate all DLL files in the provided directory
-            IEnumerable<IFileInfo> files = directoryContents
-                // Filter to non-directory items
+            // Materialize non-directory files in the target directory
+            List<IFileInfo> directoryFiles = directoryContents
                 .Where((IFileInfo fileInfo) => fileInfo.IsDirectory is false)
-                // Filter to files that have a '.dll' extension
-                .Where((IFileInfo fileInfo) => fileInfo.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
+                .ToList();
+
+            // If the directory contains *.deps.json files (standard dotnet build/publish output),
+            // prefer only the matching entry-point *.dll files so dependency DLLs are not probed as plugins
+            HashSet<String> entryPointDlls = directoryFiles
+                .Where((IFileInfo fileInfo) => fileInfo.Name.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase))
+                .Select((IFileInfo fileInfo) => $"{fileInfo.Name[..^".deps.json".Length]}.dll")
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            IEnumerable<IFileInfo> files = entryPointDlls.Count > 0
+                ? directoryFiles.Where((IFileInfo fileInfo) => entryPointDlls.Contains(fileInfo.Name))
+                : directoryFiles.Where((IFileInfo fileInfo) => fileInfo.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
+
+            Int32 loadedCount = 0;
 
             // Iterate over enumerated files
             foreach (IFileInfo file in files)
@@ -232,16 +396,17 @@ namespace Mauren.Extensions.Plugins
 
                     // Delegate call to LoadAsync
                     await pluginLoader.LoadAsync(file, cancellationToken);
+                    loadedCount++;
                 }
                 catch (Exception exception)
                 {
-                    if (_logger.IsEnabled(LogLevel.Debug))
-                        _logger.Log(LogLevel.Debug, exception, "Failed to load plugin context from candidate file '{fileName}'", file.Name);
+                    if (_logger.IsEnabled(LogLevel.Warning))
+                        _logger.Log(LogLevel.Warning, exception, "Failed to load plugin context from candidate file '{fileName}'", file.Name);
                 }
             }
 
             if (_logger.IsEnabled(LogLevel.Information))
-                _logger.Log(LogLevel.Information, "Scanning directory '{path}' completed: discovered {count} contexts.", subpath, _registry.Count);
+                _logger.Log(LogLevel.Information, "Scanning directory '{path}' completed: discovered {count} contexts.", subpath, loadedCount);
         }
 
         /// <summary>
@@ -280,7 +445,7 @@ namespace Mauren.Extensions.Plugins
                 IServiceProvider serviceProvider = _pluginContainerFactory.Create(assemblyLoadContext, types, strategy, _serviceProvider, _serviceDescriptors);
 
                 // Construct a new plugin context instance
-                PluginContext<TContract> pluginContext = new(file.Name)
+                PluginContext<TContract> pluginContext = new(GetPluginId(file))
                 {
                     Types = types,
                     Context = assemblyLoadContext,
@@ -298,6 +463,27 @@ namespace Mauren.Extensions.Plugins
                 // Re-throw exception
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Gets the identifier for the plugin loaded from the provided file. The full physical
+        /// path is used, so plugins with the same file name in different directories do not
+        /// collide, while loading the same file again is recognized as a reload.
+        /// </summary>
+        /// 
+        /// <param name="file">
+        /// The assembly file info representing the plugin.
+        /// </param>
+        /// 
+        /// <returns>
+        /// The plugin's identifier.
+        /// </returns>
+        private static String GetPluginId(IFileInfo file)
+        {
+            // Fall back to the file name if no physical path is available
+            if (String.IsNullOrEmpty(file.PhysicalPath)) return file.Name;
+
+            return Path.GetFullPath(file.PhysicalPath);
         }
     }
 }

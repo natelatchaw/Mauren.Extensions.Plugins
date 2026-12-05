@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.FileProviders;
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -114,13 +115,37 @@ namespace Mauren.Extensions.Plugins.Abstractions
     public interface IPluginLoader<TContract> : IPluginLoader
     {
         /// <summary>
-        /// Fired when a <typeparamref name="TContract"/> implementation has been loaded.
+        /// Gets a snapshot of the plugins that are currently loaded.
         /// </summary>
-        event EventHandler<IPluginContext<TContract>>? PluginLoaded;
+        /// 
+        /// <remarks>
+        /// Handlers that subscribe (see <see cref="Subscribe"/>) after plugins have already
+        /// been loaded can use this to catch up. Subscribe first, then enumerate
+        /// this collection, so that no plugin is missed; a plugin may then be observed through
+        /// both, so handling must be idempotent.
+        /// </remarks>
+        IReadOnlyCollection<IPluginContext<TContract>> Plugins { get; }
 
         /// <summary>
-        /// Fired when a <typeparamref name="TContract"/> implementation has been unloaded.
+        /// Subscribes a handler to be notified as plugins are loaded and unloaded.
         /// </summary>
-        event EventHandler<IPluginContext<TContract>>? PluginUnloaded;
+        /// 
+        /// <remarks>
+        /// Plugins that are already loaded are not replayed to the handler. To catch up, subscribe first
+        /// and then enumerate <see cref="Plugins"/>, so that no plugin is missed; a plugin may then be
+        /// observed through both, so handling must be idempotent. If a plugin with the same identifier is
+        /// already loaded when another is loaded from the same file (a reload), the old plugin is unloaded
+        /// (<see cref="IPluginLifecycleHandler{TContract}.OnUnloadingAsync"/>) before the replacement is
+        /// announced (<see cref="IPluginLifecycleHandler{TContract}.OnLoadedAsync"/>).
+        /// </remarks>
+        /// 
+        /// <param name="handler">
+        /// The handler to notify.
+        /// </param>
+        /// 
+        /// <returns>
+        /// An <see cref="IDisposable"/> that unsubscribes the handler when disposed.
+        /// </returns>
+        IDisposable Subscribe(IPluginLifecycleHandler<TContract> handler);
     }
 }

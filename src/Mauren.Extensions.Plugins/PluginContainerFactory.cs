@@ -1,4 +1,5 @@
 ﻿using Mauren.Extensions.Plugins.Abstractions;
+using Mauren.Extensions.Plugins.Internal;
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
@@ -19,11 +20,18 @@ namespace Mauren.Extensions.Plugins
             // Construct a new service collection instance
             IServiceCollection services = new ServiceCollection();
 
+            // Copy host services first so that plugin registrations can override them if needed,
+            // while TryAdd* calls inside plugins preserve the host defaults
+            if (serviceDescriptors != null)
+            {
+                CopyHostServices(services, serviceProvider, serviceDescriptors);
+            }
+
             // Get a collection of exported types from the assembly load context's assemblies collection
             // that have been determined to be capable of registering services
             IEnumerable<Type> exportedTypes = assemblyLoadContext.Assemblies
-                // Select exported types from each assembly
-                .SelectMany((Assembly assembly) => assembly.GetExportedTypes())
+                // Select loadable exported types from each assembly
+                .SelectMany((Assembly assembly) => assembly.GetLoadableExportedTypes())
                 // Filter to types matching the service registration strategy's predicate
                 .Where(serviceRegistrationStrategy.ProvidesServices.Invoke);
 
@@ -39,12 +47,6 @@ namespace Mauren.Extensions.Plugins
             {
                 // Add the discovered type as a transient service
                 services.AddTransient(type);
-            }
-
-            // If the host application's service descriptor collection was provided
-            if (serviceDescriptors != null)
-            {
-                CopyHostServices(services, serviceProvider, serviceDescriptors);
             }
 
             // Return the built service provider
@@ -74,8 +76,16 @@ namespace Mauren.Extensions.Plugins
             // Iterate over each service descriptor in the collection
             foreach (ServiceDescriptor serviceDescriptor in serviceDescriptors)
             {
-                // If the service descriptor's lifetime is singleton
-                if (serviceDescriptor.Lifetime == ServiceLifetime.Singleton)
+                // If the descriptor already carries a concrete instance, add it directly
+                // (instances registered directly are not disposed when the child container is disposed)
+                if (serviceDescriptor.ImplementationInstance is not null)
+                {
+                    services.Add(serviceDescriptor);
+                    continue;
+                }
+
+                // If the service descriptor's lifetime is singleton and it is not an open generic
+                if (serviceDescriptor.Lifetime == ServiceLifetime.Singleton && serviceDescriptor.ServiceType.IsGenericTypeDefinition is false)
                 {
                     try
                     {

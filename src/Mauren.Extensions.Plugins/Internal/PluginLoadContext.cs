@@ -29,6 +29,10 @@ namespace Mauren.Extensions.Plugins.Internal
         /// which helps locate assemblies and unmanaged DLLs for loading.
         /// </param>
         /// 
+        /// <param name="name">
+        /// An optional friendly name for the load context.
+        /// </param>
+        /// 
         /// <param name="isCollectible">
         /// <see langword="true"/> to enable <see cref="AssemblyLoadContext.Unload"/>;
         /// otherwise, <see langword="false"/>.
@@ -55,8 +59,8 @@ namespace Mauren.Extensions.Plugins.Internal
             Assembly? loadedAssembly = AssemblyLoadContext.Default.Assemblies
                 // Filter to assemblies matching the assembly name
                 .Where((Assembly assembly) => String.Equals(assembly.GetName().Name, assemblyName.Name, StringComparison.OrdinalIgnoreCase))
-                // Get the only match, if it exists
-                .SingleOrDefault();
+                // Get the first match, if it exists
+                .FirstOrDefault();
             // If an assembly with an assembly name matching the provided assembly name was found
             if (loadedAssembly is Assembly existing) return existing;
 

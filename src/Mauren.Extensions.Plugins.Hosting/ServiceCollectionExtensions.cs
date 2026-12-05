@@ -7,7 +7,7 @@ namespace Microsoft.Extensions.DependencyInjection
     /// <summary>
     /// Extension methods for setting up plugin hosting services in an <see cref="IServiceCollection"/>.
     /// </summary>
-    public static class ServiceCollectionExtensions
+    public static class PluginHostingServiceCollectionExtensions
     {
         /// <summary>
         /// Registers a background service that automatically manages the lifecycle of <see cref="IHostedService"/> 

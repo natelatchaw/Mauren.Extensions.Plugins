@@ -1,9 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
-    <ImplicitUsings>disable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+    <PackageDescription>Microsoft.Extensions.Hosting integration for automatically starting and stopping IHostedService instances provided by loaded plugins.</PackageDescription>
+    <PackageTags>$(PackageTags);hosting;hostedservice</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>

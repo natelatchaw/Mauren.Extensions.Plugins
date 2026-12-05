@@ -1,9 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
-    <ImplicitUsings>disable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+    <PackageDescription>Core contracts and lifecycle abstractions for the Mauren.Extensions.Plugins extensible plugin engine.</PackageDescription>
+    <PackageTags>$(PackageTags);abstractions</PackageTags>
   </PropertyGroup>
 
 </Project>

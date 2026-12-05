@@ -22,7 +22,7 @@ namespace Mauren.Extensions.Plugins.Hosting
     /// The plugin contract <see langword="interface"/> or 
     /// base <see langword="class"/> <see langword="type"/>.
     /// </typeparam>
-    internal class HostedServiceManager<TContract> : BackgroundService
+    internal class HostedServiceManager<TContract> : BackgroundService, IPluginLifecycleHandler<TContract>
     {
         /// <summary>
         /// The <see cref="ILogger{TCategoryName}"/> used to record operation logs.
@@ -74,41 +74,55 @@ namespace Mauren.Extensions.Plugins.Hosting
         /// <inheritdoc/>
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            // Subscribe to plugin lifecycle events
-            _pluginLoader.PluginLoaded += OnPluginLoaded;
-            _pluginLoader.PluginUnloaded += OnPluginUnloaded;
+            // Subscribe to plugin lifecycle notifications
+            using IDisposable subscription = _pluginLoader.Subscribe(this);
 
-            // Ensure all running plugin services stop gracefully when the host application stops
-            using CancellationTokenRegistration registration = _hostApplicationLifetime.ApplicationStopping.Register(() =>
+            // Catch up on plugins that were loaded before this service started; the subscription above
+            // happens first so no plugin can be missed, and RunAsync ignores plugins it already started
+            foreach (IPluginContext<TContract> pluginContext in _pluginLoader.Plugins)
             {
-                StopAllAsync().GetAwaiter().GetResult();
-            });
+                // Skip plugins that were unloaded since the snapshot was taken
+                if (_pluginLoader.Plugins.Contains(pluginContext) is false) continue;
+
+                await RunAsync(pluginContext).ConfigureAwait(false);
+            }
 
             try
             {
                 // Keep the background service alive indefinitely until cancellation is requested
-                await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
+                await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(false);
             }
             // Swallow exception; expected behavior during graceful shutdown
-            catch (TaskCanceledException) { }
+            catch (OperationCanceledException) { }
+        }
+
+        /// <inheritdoc/>
+        public override async Task StopAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                // Stop the background loop first, which also unsubscribes from the plugin loader so
+                // that no plugin can start new hosted services while they are being stopped below
+                await base.StopAsync(cancellationToken).ConfigureAwait(false);
+            }
             finally
             {
-                // Unsubscribe from plugin lifecycle events
-                _pluginLoader.PluginLoaded -= OnPluginLoaded;
-                _pluginLoader.PluginUnloaded -= OnPluginUnloaded;
+                // Ensure all running plugin services stop gracefully when the host application stops
+                await StopAllAsync().ConfigureAwait(false);
             }
         }
 
-        private void OnPluginLoaded(object? sender, IPluginContext<TContract> e)
+        /// <inheritdoc/>
+        ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
         {
-            // Because PluginLoaded is a synchronous event, we fire-and-forget the async startup logic
-            _ = RunAsync(e);
+            return new ValueTask(RunAsync(plugin));
         }
 
-        private void OnPluginUnloaded(object? sender, IPluginContext<TContract> e)
+        /// <inheritdoc/>
+        ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
         {
-            // Fire-and-forget the async teardown logic to prevent blocking the unloader
-            _ = StopAsync(e.Id);
+            // The loader waits for this to complete before disposing the plugin's service provider
+            return new ValueTask(StopPluginAsync(plugin.Id));
         }
 
         /// <summary>
@@ -145,6 +159,11 @@ namespace Mauren.Extensions.Plugins.Hosting
                 if (_logger.IsEnabled(LogLevel.Information))
                     _logger.Log(LogLevel.Information, "Starting {count} hosted services for plugin {id}", hostedServices.Count, pluginContext.Id);
 
+                // Reserve the plugin's slot before starting anything; if one is already held, the plugin
+                // was started already (e.g. seen by both the catch-up snapshot and the loaded event)
+                List<IHostedService> reservation = new();
+                if (_runningHostedServices.TryAdd(pluginContext.Id, reservation) is false) return;
+
                 // Iterate over the collection of hosted services
                 foreach (IHostedService hostedService in hostedServices)
                 {
@@ -160,8 +179,12 @@ namespace Mauren.Extensions.Plugins.Hosting
                     }
                 }
 
-                // Try to add the hosted services to the registry under the plugin context's id
-                _runningHostedServices.TryAdd(pluginContext.Id, hostedServices);
+                // Replace the reservation with the started hosted services
+                if (_runningHostedServices.TryUpdate(pluginContext.Id, hostedServices, reservation) is false)
+                {
+                    // The plugin was unloaded while its services were starting; stop them again
+                    await StopHostedServicesAsync(pluginContext.Id, hostedServices).ConfigureAwait(false);
+                }
             }
             catch (Exception exception)
             {
@@ -182,7 +205,7 @@ namespace Mauren.Extensions.Plugins.Hosting
         /// <returns>
         /// A <see cref="Task"/> that represents the asynchronous stop operation.
         /// </returns>
-        private async Task StopAsync(String pluginId)
+        private async Task StopPluginAsync(String pluginId)
         {
             // Try to remove the hosted services from the registry under the plugin context's id
             if (_runningHostedServices.TryRemove(pluginId, out IEnumerable<IHostedService>? hostedServices) is false)
@@ -193,6 +216,29 @@ namespace Mauren.Extensions.Plugins.Hosting
                 // Return, nothing to do
                 return;
             }
+
+            await StopHostedServicesAsync(pluginId, hostedServices).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Stops the provided <see cref="IHostedService"/> instances belonging to the specified plugin.
+        /// </summary>
+        /// 
+        /// <param name="pluginId">
+        /// The identifier of the plugin the hosted services belong to.
+        /// </param>
+        /// 
+        /// <param name="hostedServices">
+        /// The hosted services to stop.
+        /// </param>
+        /// 
+        /// <returns>
+        /// A <see cref="Task"/> that represents the asynchronous stop operation.
+        /// </returns>
+        private async Task StopHostedServicesAsync(String pluginId, IEnumerable<IHostedService> hostedServices)
+        {
+            // Nothing to do (and nothing to log) for an empty reservation
+            if (hostedServices.Any() is false) return;
 
             if (_logger.IsEnabled(LogLevel.Information))
                 _logger.Log(LogLevel.Information, "Stopping {count} hosted services for plugin {id}", hostedServices.Count(), pluginId);
@@ -229,7 +275,7 @@ namespace Mauren.Extensions.Plugins.Hosting
         private async Task StopAllAsync()
         {
             // Get a collection of all hosted service shutdown tasks
-            IEnumerable<Task> stopHostedServiceTasks = _runningHostedServices.Keys.Select(StopAsync);
+            IEnumerable<Task> stopHostedServiceTasks = _runningHostedServices.Keys.Select(StopPluginAsync);
 
             // Wait for all hosted services to stop
             await Task.WhenAll(stopHostedServiceTasks).ConfigureAwait(false);

@@ -17,7 +17,8 @@ namespace Mauren.Extensions.Plugins.Abstractions
     public interface IPluginContext<TContract>
     {
         /// <summary>
-        /// Gets the unique identifier for the plugin context or <see cref="Assembly"/>.
+        /// Gets the unique identifier for the plugin context. This is the full physical path of the
+        /// plugin assembly file, so loading the same file again replaces the existing context.
         /// </summary>
         String Id { get; }
 

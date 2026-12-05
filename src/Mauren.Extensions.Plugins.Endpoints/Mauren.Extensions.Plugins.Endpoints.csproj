@@ -1,0 +1,16 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageDescription>ASP.NET Core integration for dynamically registering and removing HTTP endpoints exposed by loaded plugins.</PackageDescription>
+    <PackageTags>$(PackageTags);aspnetcore;endpoints;minimal-apis</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mauren.Extensions.Plugins.Abstractions\Mauren.Extensions.Plugins.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,4 +1,5 @@
 ﻿using Mauren.Extensions.Plugins.Abstractions;
+using Mauren.Extensions.Plugins.Internal;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,8 +15,8 @@ namespace Mauren.Extensions.Plugins
         {
             // Get a list of applicable types from the assembly load context
             List<Type> discovered = assemblyLoadContext.Assemblies
-                // Select exported types from each assembly
-                .SelectMany((Assembly assembly) => assembly.GetExportedTypes())
+                // Select loadable exported types from each assembly
+                .SelectMany((Assembly assembly) => assembly.GetLoadableExportedTypes())
                 // Filter to types assignable to the generic type parameter
                 .Where((Type type) => typeof(TContract).IsAssignableFrom(type))
                 // Filter to non-abstract classes
