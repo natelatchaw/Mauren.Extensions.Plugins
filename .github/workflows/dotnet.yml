@@ -15,26 +15,37 @@ jobs:
       packages: write
 
     steps:
-    - name: Checkout Repository
-      uses: actions/checkout@v4
-      
-    - name: Setup .NET SDK
-      uses: actions/setup-dotnet@v4
-      with:
-        dotnet-version: 11.0.x
-        
-    - name: Restore Dependencies
-      run: dotnet restore
-      
-    - name: Build Solution
-      run: dotnet build --configuration Release --no-restore
-      
-    - name: Test Solution
-      run: dotnet test --configuration Release --no-build --verbosity normal
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-    - name: Pack NuGet Package
-      run: dotnet pack --configuration Release --no-build --output ./packages
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
 
-    - name: Publish NuGet Package
-      if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-      run: dotnet nuget push ./packages/*.nupkg --source 'https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json' --api-key ${{ secrets.GITHUB_TOKEN }} --skip-duplicate
+      - name: Restore Dependencies
+        run: dotnet restore
+
+      - name: Build Solution
+        run: dotnet build --configuration Release --no-restore
+
+      - name: Test Solution
+        run: dotnet test --configuration Release --no-build --verbosity normal
+
+      - name: Pack NuGet Packages
+        run: dotnet pack --configuration Release --no-build --output ./packages -p:RepositoryUrl="https://github.com/${{ github.repository }}.git"
+
+      - name: Upload NuGet Packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuget-packages
+          path: ./packages/*.nupkg
+          retention-days: 7
+
+      - name: Publish NuGet Packages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: >-
+          dotnet nuget push "./packages/*.nupkg"
+          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+          --api-key "${{ secrets.GITHUB_TOKEN }}"
+          --skip-duplicate
