@@ -1,23 +1,32 @@
-﻿using Mauren.Extensions.Plugins.Abstractions;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.Loader;
 
-namespace Mauren.Extensions.Plugins
+namespace Mauren.Extensions.Plugins;
+
+/// <summary>
+/// Default implementation of <see cref="IPluginContext{TContract}"/> holding the metadata,
+/// isolated load context, and child service provider for a loaded plugin.
+/// </summary>
+///
+/// <typeparam name="TContract">
+/// The plugin contract interface or base class type associated with this context.
+/// </typeparam>
+///
+/// <param name="id">
+/// The unique identifier for the loaded plugin context.
+/// </param>
+internal sealed class PluginContext<TContract>(String id) : IPluginContext<TContract>
 {
     /// <inheritdoc/>
-    internal class PluginContext<TContract>(String id) : IPluginContext<TContract>
-    {
-        /// <inheritdoc/>
-        public String Id { get; } = id;
+    public String Id { get; } = id;
 
-        /// <inheritdoc/>
-        public required IEnumerable<Type> Types { get; init; }
+    /// <inheritdoc/>
+    public required IEnumerable<Type> Types { get; init; }
 
-        /// <inheritdoc/>
-        public required AssemblyLoadContext Context { get; init; }
+    /// <inheritdoc/>
+    public required AssemblyLoadContext Context { get; init; }
 
-        /// <inheritdoc/>
-        public required IServiceProvider Provider { get; init; }
-    }
+    /// <inheritdoc/>
+    public required IServiceProvider Provider { get; init; }
 }

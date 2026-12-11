@@ -4,11 +4,14 @@ variables:
   CONFIGURATION: "Release"
   PACKAGES_DIR: "packages"
   NUGET_PACKAGES: "${CI_PROJECT_DIR}/.nuget/packages"
+  SOLUTION: "Mauren.Extensions.Plugins.slnx"
+  TEST_PROJECT: "test/Mauren.Extensions.Plugins.Test/Mauren.Extensions.Plugins.Test.csproj"
 
 workflow:
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "master"
-    - if: $CI_COMMIT_BRANCH == "master"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
 
 cache:
   key: "${CI_COMMIT_REF_SLUG}"
@@ -17,28 +20,62 @@ cache:
 
 stages:
   - build
+  - test
   - publish
 
-build_and_pack:
+build:
   stage: build
   script:
-    - dotnet restore
-    - dotnet build --configuration "${CONFIGURATION}" --no-restore
-    - dotnet test --configuration "${CONFIGURATION}" --no-build --verbosity normal
-    - dotnet pack --configuration "${CONFIGURATION}" --no-build --output "${PACKAGES_DIR}"
+    - |
+      if [ -n "${CI_COMMIT_TAG}" ]; then
+        VERSION_ARG="-p:Version=${CI_COMMIT_TAG#v}"
+      else
+        VERSION_ARG="-p:VersionSuffix=ci.${CI_PIPELINE_IID}"
+      fi
+    - dotnet restore "${SOLUTION}"
+    - dotnet build "${SOLUTION}" --configuration "${CONFIGURATION}" --no-restore ${VERSION_ARG}
+    - dotnet pack "${SOLUTION}" --configuration "${CONFIGURATION}" --no-build --output "${PACKAGES_DIR}" ${VERSION_ARG}
   artifacts:
     when: on_success
     expire_in: 1 week
     paths:
+      - "src/**/bin/"
+      - "src/**/obj/"
+      - "test/**/bin/"
+      - "test/**/obj/"
       - "${PACKAGES_DIR}/*.nupkg"
+
+test:
+  stage: test
+  needs:
+    - job: build
+      artifacts: true
+  script:
+    - dotnet test --project "${TEST_PROJECT}"
+        --configuration "${CONFIGURATION}"
+        --no-build
+        --results-directory "${CI_PROJECT_DIR}/TestResults"
+        --
+        --report-junit
+        --report-junit-filename junit.xml
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - TestResults/
+    reports:
+      junit: TestResults/junit.xml
 
 publish_nuget:
   stage: publish
   needs:
-    - job: build_and_pack
+    - job: build
       artifacts: true
+    - job: test
+      artifacts: false
   rules:
-    - if: $CI_COMMIT_BRANCH == "master" && $CI_PIPELINE_SOURCE != "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "merge_request_event"
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
   script:
     - dotnet nuget push "${PACKAGES_DIR}/*.nupkg"
         --source "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/nuget/index.json"

@@ -1,0 +1,508 @@
+﻿using Mauren.Extensions.Plugins.Test.Infrastructure;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using System.Collections.Concurrent;
+using System.Runtime.Loader;
+
+namespace Mauren.Extensions.Plugins.Test;
+
+[TestClass]
+public sealed class PluginLoaderTests
+{
+    private const String SimplePluginSource = """
+        using Mauren.Extensions.Plugins.Test.Infrastructure;
+
+        public sealed class SimplePlugin : ITestPlugin
+        {
+            public string Name => "Simple";
+        }
+        """;
+
+    private const String SecondaryPluginSource = """
+        using Mauren.Extensions.Plugins.Test.Infrastructure;
+
+        public sealed class SecondaryPlugin : ISecondaryTestPlugin
+        {
+            public string Tag => "Secondary";
+        }
+        """;
+
+    private const String NoContractPluginSource = """
+        public sealed class NotAPlugin
+        {
+            public string Value => "Nope";
+        }
+        """;
+
+    private static ServiceProvider CreateHostProvider(
+        Action<IServiceCollection>? configureServices = null,
+        Action<PluginLoaderOptions>? configureLoader = null)
+    {
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        configureServices?.Invoke(services);
+        services.AddPluginLoader<ITestPlugin>(configuration, configureLoader);
+        return services.BuildServiceProvider();
+    }
+
+    [TestMethod]
+    public async Task LoadAsync_ValidPlugin_DiscoversTypeAndReturnsNormalizedFullPathId()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        IFileInfo fileInfo = fileProvider.GetFileInfo(compiled.RelativePath);
+
+        String id = await loader.LoadAsync(fileInfo);
+
+        Assert.AreEqual(Path.GetFullPath(compiled.DllPath), id);
+        Assert.AreEqual(1, loader.Plugins.Count);
+
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+        Assert.AreEqual(id, context.Id);
+        Type pluginType = context.Types.Single();
+        Assert.AreEqual("SimplePlugin", pluginType.Name);
+
+        // Shared contract retains type identity across AssemblyLoadContext boundary
+        Object instance = context.Provider.GetRequiredService(pluginType);
+        Assert.IsInstanceOfType<ITestPlugin>(instance);
+        Assert.AreEqual("Simple", ((ITestPlugin)instance).Name);
+    }
+
+    [TestMethod]
+    public async Task LoadAsync_FileWithoutPhysicalPath_ThrowsArgumentException()
+    {
+        using ServiceProvider provider = CreateHostProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        IFileInfo nonPhysicalFile = new NonPhysicalFileInfo("Virtual.dll");
+
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => loader.LoadAsync(nonPhysicalFile));
+        Assert.AreEqual(0, loader.Plugins.Count);
+    }
+
+    [TestMethod]
+    public async Task LoadAsync_AssemblyWithNoContractImplementations_ThrowsAndDoesNotRegister()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(NoContractPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath)));
+        Assert.AreEqual(0, loader.Plugins.Count);
+    }
+
+    [TestMethod]
+    public async Task LoadAsync_OnlyAbstractAndNonPublicContractTypes_ThrowsInvalidOperationException()
+    {
+        const String source = """
+            using Mauren.Extensions.Plugins.Test.Infrastructure;
+
+            public abstract class AbstractPlugin : ITestPlugin
+            {
+                public abstract string Name { get; }
+            }
+
+            internal sealed class InternalPlugin : ITestPlugin
+            {
+                public string Name => "Internal";
+            }
+            """;
+
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(source);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath)));
+        Assert.AreEqual(0, loader.Plugins.Count);
+    }
+
+    [TestMethod]
+    public async Task ScanAsync_RootDirectory_LoadsAllSubdirectoriesAndSkipsInvalidDlls()
+    {
+        using TestPluginWorkspace workspace = new();
+        workspace.CompilePlugin(SimplePluginSource, subdirectory: "PluginA", assemblyName: "PluginA");
+        workspace.CompilePlugin(SimplePluginSource, subdirectory: "PluginB", assemblyName: "PluginB");
+        workspace.CompilePlugin(NoContractPluginSource, subdirectory: "NotAPlugin", assemblyName: "NotAPlugin");
+        workspace.WriteInvalidDll("Broken", "Corrupt.dll");
+
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await loader.ScanAsync(fileProvider);
+
+        Assert.AreEqual(2, loader.Plugins.Count);
+    }
+
+    [TestMethod]
+    public async Task ScanAsync_SubpathDoesNotExist_ThrowsInvalidOperationException()
+    {
+        using TestPluginWorkspace workspace = new();
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => loader.ScanAsync(fileProvider, "MissingSubdirectory"));
+    }
+
+    [TestMethod]
+    public async Task ScanAsync_WithDepsJson_PrefersEntryPointDllsAndSkipsOtherDlls()
+    {
+        using TestPluginWorkspace workspace = new();
+        // Entry-point assembly has matching .deps.json
+        CompiledPlugin entryPoint = workspace.CompilePlugin(
+            SimplePluginSource,
+            subdirectory: "PublishedPlugin",
+            assemblyName: "EntryPointPlugin",
+            writeDepsJson: true);
+
+        // Another DLL in the same folder WITHOUT a .deps.json should NOT be probed as a plugin
+        workspace.CompilePlugin(
+            SimplePluginSource,
+            subdirectory: "PublishedPlugin",
+            assemblyName: "SidecarDependency",
+            writeDepsJson: false);
+
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await loader.ScanAsync(fileProvider, "PublishedPlugin");
+
+        Assert.AreEqual(1, loader.Plugins.Count);
+        Assert.AreEqual(Path.GetFullPath(entryPoint.DllPath), loader.Plugins.Single().Id);
+    }
+
+    [TestMethod]
+    public async Task UnloadAsync_LoadedPlugin_RemovesFromRegistryDisposesServicesAndUnloadsContext()
+    {
+        const String disposablePluginSource = """
+            using System;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using Mauren.Extensions.Plugins.Test.Infrastructure;
+
+            public sealed class DisposablePlugin : ITestPlugin
+            {
+                public string Name => "Disposable";
+            }
+
+            public sealed class SyncDisposableService(TestEventRecorder recorder) : IDisposable
+            {
+                public void Dispose() => recorder.Record("SyncDisposed");
+            }
+
+            public sealed class AsyncDisposableService(TestEventRecorder recorder) : IAsyncDisposable
+            {
+                public ValueTask DisposeAsync()
+                {
+                    recorder.Record("AsyncDisposed");
+                    return ValueTask.CompletedTask;
+                }
+            }
+
+            public sealed class Startup
+            {
+                public void ConfigureServices(IServiceCollection services)
+                {
+                    services.AddSingleton<SyncDisposableService>();
+                    services.AddSingleton<AsyncDisposableService>();
+                }
+            }
+            """;
+
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(disposablePluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider(
+            services => services.AddSingleton(recorder),
+            options => options.ForwardHostService<TestEventRecorder>());
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+        // Materialize the singletons inside the plugin container so disposal runs on them
+        Type syncType = context.Context.Assemblies.SelectMany(a => a.GetExportedTypes()).Single(t => t.Name == "SyncDisposableService");
+        Type asyncType = context.Context.Assemblies.SelectMany(a => a.GetExportedTypes()).Single(t => t.Name == "AsyncDisposableService");
+        _ = context.Provider.GetRequiredService(syncType);
+        _ = context.Provider.GetRequiredService(asyncType);
+
+        await loader.UnloadAsync(id);
+
+        Assert.AreEqual(0, loader.Plugins.Count);
+        CollectionAssert.Contains(recorder.Events.ToList(), "SyncDisposed");
+        CollectionAssert.Contains(recorder.Events.ToList(), "AsyncDisposed");
+    }
+
+    [TestMethod]
+    public async Task UnloadAsync_UnknownId_ThrowsInvalidOperationException()
+    {
+        using ServiceProvider provider = CreateHostProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => loader.UnloadAsync("does-not-exist"));
+    }
+
+    [TestMethod]
+    public async Task LifecycleHandlers_RunInSubscriptionOrderOnLoadAndReverseOrderOnUnload()
+    {
+        ConcurrentQueue<String> log = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource, assemblyName: "OrderPlugin");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        using IDisposable sub1 = loader.Subscribe(new RecordingLifecycleHandler<ITestPlugin>("H1", log));
+        using IDisposable sub2 = loader.Subscribe(new RecordingLifecycleHandler<ITestPlugin>("H2", log));
+        using IDisposable sub3 = loader.Subscribe(new RecordingLifecycleHandler<ITestPlugin>("H3", log));
+
+        String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        await loader.UnloadAsync(id);
+
+        String[] expected =
+        [
+            "H1:Loaded:OrderPlugin.dll",
+            "H2:Loaded:OrderPlugin.dll",
+            "H3:Loaded:OrderPlugin.dll",
+            "H3:Unloading:OrderPlugin.dll",
+            "H2:Unloading:OrderPlugin.dll",
+            "H1:Unloading:OrderPlugin.dll",
+        ];
+        CollectionAssert.AreEqual(expected, log.ToArray());
+    }
+
+    [TestMethod]
+    public async Task Subscribe_UnsubscribeIsIdempotentAndDoesNotReplayAlreadyLoadedPlugins()
+    {
+        ConcurrentQueue<String> log = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin first = workspace.CompilePlugin(SimplePluginSource, subdirectory: "First", assemblyName: "First");
+        CompiledPlugin second = workspace.CompilePlugin(SimplePluginSource, subdirectory: "Second", assemblyName: "Second");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.LoadAsync(fileProvider.GetFileInfo(first.RelativePath));
+
+        RecordingLifecycleHandler<ITestPlugin> handler = new("H1", log);
+        IDisposable subscription = loader.Subscribe(handler);
+
+        // Already-loaded plugin is not replayed; caller catches up via loader.Plugins
+        Assert.AreEqual(0, handler.LoadedPlugins.Count);
+        Assert.AreEqual(1, loader.Plugins.Count);
+
+        subscription.Dispose();
+        subscription.Dispose(); // idempotent
+
+        await loader.LoadAsync(fileProvider.GetFileInfo(second.RelativePath));
+        Assert.AreEqual(0, handler.LoadedPlugins.Count);
+    }
+
+    [TestMethod]
+    public async Task LifecycleHandler_ThrowingException_IsIsolatedAndDoesNotAbortOperation()
+    {
+        ConcurrentQueue<String> log = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource, assemblyName: "FaultTest");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        using IDisposable throwingSub = loader.Subscribe(new RecordingLifecycleHandler<ITestPlugin>(
+            "Faulty",
+            log,
+            onLoaded: (_, _) => throw new InvalidOperationException("Load handler boom"),
+            onUnloading: (_, _) => throw new InvalidOperationException("Unload handler boom")));
+        using IDisposable healthySub = loader.Subscribe(new RecordingLifecycleHandler<ITestPlugin>("Healthy", log));
+
+        String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        Assert.AreEqual(1, loader.Plugins.Count);
+
+        await loader.UnloadAsync(id);
+        Assert.AreEqual(0, loader.Plugins.Count);
+
+        String[] expected =
+        [
+            "Faulty:Loaded:FaultTest.dll",
+            "Healthy:Loaded:FaultTest.dll",
+            "Healthy:Unloading:FaultTest.dll",
+            "Faulty:Unloading:FaultTest.dll",
+        ];
+        CollectionAssert.AreEqual(expected, log.ToArray());
+    }
+
+    [TestMethod]
+    public async Task LoadAsync_SameFileTwice_ReloadsByTearingDownOldBeforeAnnouncingReplacement()
+    {
+        ConcurrentQueue<String> log = new();
+        List<IPluginContext<ITestPlugin>> seenLoaded = [];
+        List<IPluginContext<ITestPlugin>> seenUnloading = [];
+
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource, assemblyName: "ReloadPlugin");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        using IDisposable sub = loader.Subscribe(new RecordingLifecycleHandler<ITestPlugin>(
+            "H",
+            log,
+            onLoaded: (ctx, _) =>
+            {
+                seenLoaded.Add(ctx);
+                return ValueTask.CompletedTask;
+            },
+            onUnloading: (ctx, _) =>
+            {
+                seenUnloading.Add(ctx);
+                return ValueTask.CompletedTask;
+            }));
+
+        IFileInfo fileInfo = fileProvider.GetFileInfo(compiled.RelativePath);
+        String firstId = await loader.LoadAsync(fileInfo);
+        String secondId = await loader.LoadAsync(fileInfo);
+
+        Assert.AreEqual(firstId, secondId);
+        Assert.AreEqual(1, loader.Plugins.Count);
+        Assert.AreEqual(2, seenLoaded.Count);
+        Assert.AreEqual(1, seenUnloading.Count);
+        Assert.AreSame(seenLoaded[0], seenUnloading[0]);
+        Assert.AreNotSame(seenLoaded[0], seenLoaded[1]);
+        Assert.AreSame(seenLoaded[1], loader.Plugins.Single());
+
+        String[] expected =
+        [
+            "H:Loaded:ReloadPlugin.dll",
+            "H:Unloading:ReloadPlugin.dll",
+            "H:Loaded:ReloadPlugin.dll",
+        ];
+        CollectionAssert.AreEqual(expected, log.ToArray());
+    }
+
+    [TestMethod]
+    public async Task ConcurrentLoadOperations_AreSerializedSoHandlersNeverOverlap()
+    {
+        Int32 activeHandlers = 0;
+        Int32 maxObservedConcurrency = 0;
+
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin pluginA = workspace.CompilePlugin(SimplePluginSource, subdirectory: "A", assemblyName: "ConcurrentA");
+        CompiledPlugin pluginB = workspace.CompilePlugin(SimplePluginSource, subdirectory: "B", assemblyName: "ConcurrentB");
+        CompiledPlugin pluginC = workspace.CompilePlugin(SimplePluginSource, subdirectory: "C", assemblyName: "ConcurrentC");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using ServiceProvider provider = CreateHostProvider();
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        using IDisposable sub = loader.Subscribe(new RecordingLifecycleHandler<ITestPlugin>(
+            "Gate",
+            onLoaded: async (_, ct) =>
+            {
+                Int32 current = Interlocked.Increment(ref activeHandlers);
+                Interlocked.Exchange(ref maxObservedConcurrency, Math.Max(maxObservedConcurrency, current));
+                await Task.Delay(30, ct);
+                Interlocked.Decrement(ref activeHandlers);
+            }));
+
+        await Task.WhenAll(
+            loader.LoadAsync(fileProvider.GetFileInfo(pluginA.RelativePath)),
+            loader.LoadAsync(fileProvider.GetFileInfo(pluginB.RelativePath)),
+            loader.LoadAsync(fileProvider.GetFileInfo(pluginC.RelativePath)));
+
+        Assert.AreEqual(3, loader.Plugins.Count);
+        Assert.AreEqual(1, maxObservedConcurrency);
+    }
+
+    [TestMethod]
+    public async Task AddPluginLoader_MultipleContractsAndDuplicateRegistrations_ExposedViaNonGenericEnumerable()
+    {
+        using TestPluginWorkspace workspace = new();
+        workspace.CompilePlugin(SimplePluginSource, subdirectory: "Primary", assemblyName: "Primary");
+        workspace.CompilePlugin(SecondaryPluginSource, subdirectory: "Secondary", assemblyName: "Secondary");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>(configuration);
+        services.AddPluginLoader<ITestPlugin>(configuration); // duplicate should be ignored
+        services.AddPluginLoader<ISecondaryTestPlugin>(configuration);
+
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        List<IPluginLoader> allLoaders = provider.GetServices<IPluginLoader>().ToList();
+        Assert.AreEqual(2, allLoaders.Count);
+
+        foreach (IPluginLoader genericLoader in allLoaders)
+        {
+            await genericLoader.ScanAsync(fileProvider);
+        }
+
+        IPluginLoader<ITestPlugin> primaryLoader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        IPluginLoader<ISecondaryTestPlugin> secondaryLoader = provider.GetRequiredService<IPluginLoader<ISecondaryTestPlugin>>();
+
+        Assert.AreEqual(1, primaryLoader.Plugins.Count);
+        Assert.AreEqual(1, secondaryLoader.Plugins.Count);
+    }
+
+    [TestMethod]
+    public async Task CustomInfrastructureFactories_RegisteredBeforeAddPluginLoader_OverrideDefaults()
+    {
+        TrackingTypeDiscoverer customDiscoverer = new();
+
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        using ServiceProvider provider = CreateHostProvider(services =>
+        {
+            services.AddSingleton<IPluginTypeDiscoverer<ITestPlugin>>(customDiscoverer);
+        });
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        Assert.AreEqual(1, customDiscoverer.DiscoverCalls);
+    }
+
+    private sealed class NonPhysicalFileInfo(String name) : IFileInfo
+    {
+        public Boolean Exists => true;
+        public Int64 Length => 0;
+        public String? PhysicalPath => null;
+        public String Name => name;
+        public DateTimeOffset LastModified => DateTimeOffset.UtcNow;
+        public Boolean IsDirectory => false;
+        public Stream CreateReadStream() => Stream.Null;
+    }
+
+    private sealed class TrackingTypeDiscoverer : IPluginTypeDiscoverer<ITestPlugin>
+    {
+        public Int32 DiscoverCalls { get; private set; }
+
+        public IReadOnlyCollection<Type> Discover(AssemblyLoadContext assemblyLoadContext)
+        {
+            DiscoverCalls++;
+            return assemblyLoadContext.Assemblies
+                .SelectMany(a => a.GetExportedTypes())
+                .Where(t => typeof(ITestPlugin).IsAssignableFrom(t) && t is { IsClass: true, IsAbstract: false })
+                .ToList();
+        }
+    }
+}

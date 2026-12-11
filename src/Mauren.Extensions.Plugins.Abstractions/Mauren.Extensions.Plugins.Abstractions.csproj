@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <RootNamespace>Mauren.Extensions.Plugins</RootNamespace>
     <PackageDescription>Core contracts and lifecycle abstractions for the Mauren.Extensions.Plugins extensible plugin engine.</PackageDescription>
     <PackageTags>$(PackageTags);abstractions</PackageTags>
   </PropertyGroup>
