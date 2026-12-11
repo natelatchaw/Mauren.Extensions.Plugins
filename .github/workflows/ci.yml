@@ -1,0 +1,88 @@
+name: .NET
+
+on:
+  push:
+    branches: [ "main" ]
+    tags: [ "v[0-9]+.[0-9]+.[0-9]+*" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  CONFIGURATION: Release
+  SOLUTION: Mauren.Extensions.Plugins.slnx
+  TEST_PROJECT: test/Mauren.Extensions.Plugins.Test/Mauren.Extensions.Plugins.Test.csproj
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Determine Package Version
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "arg=-p:Version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "arg=-p:VersionSuffix=ci.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore Dependencies
+        run: dotnet restore "${{ env.SOLUTION }}"
+
+      - name: Build Solution
+        run: dotnet build "${{ env.SOLUTION }}" --configuration "${{ env.CONFIGURATION }}" --no-restore ${{ steps.version.outputs.arg }}
+
+      - name: Test Solution
+        run: >-
+          dotnet test --project "${{ env.TEST_PROJECT }}"
+          --configuration "${{ env.CONFIGURATION }}"
+          --no-build
+          --results-directory "${{ github.workspace }}/TestResults"
+          --
+          --report-junit
+          --report-junit-filename junit.xml
+
+      - name: Pack NuGet Packages
+        run: >-
+          dotnet pack "${{ env.SOLUTION }}"
+          --configuration "${{ env.CONFIGURATION }}"
+          --no-build
+          --output ./packages
+          ${{ steps.version.outputs.arg }}
+          -p:RepositoryUrl="https://github.com/${{ github.repository }}.git"
+
+      - name: Upload Test Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: ./TestResults/junit.xml
+          retention-days: 7
+
+      - name: Upload NuGet Packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuget-packages
+          path: ./packages/*.nupkg
+          retention-days: 7
+
+      - name: Publish NuGet Packages
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+        run: >-
+          dotnet nuget push "./packages/*.nupkg"
+          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+          --api-key "${{ secrets.GITHUB_TOKEN }}"
+          --skip-duplicate

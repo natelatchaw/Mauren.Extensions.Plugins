@@ -1,13 +1,15 @@
 <Solution>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
-    <File Path=".github/workflows/dotnet.yml" />
+    <File Path=".github/workflows/ci.yml" />
     <File Path=".gitlab-ci.yml" />
     <File Path="Directory.Build.props" />
+    <File Path="global.json" />
     <File Path="README.md" />
   </Folder>
   <Project Path="src/Mauren.Extensions.Plugins.Abstractions/Mauren.Extensions.Plugins.Abstractions.csproj" />
   <Project Path="src/Mauren.Extensions.Plugins.Endpoints/Mauren.Extensions.Plugins.Endpoints.csproj" />
   <Project Path="src/Mauren.Extensions.Plugins.Hosting/Mauren.Extensions.Plugins.Hosting.csproj" />
   <Project Path="src/Mauren.Extensions.Plugins/Mauren.Extensions.Plugins.csproj" />
+  <Project Path="test/Mauren.Extensions.Plugins.Test/Mauren.Extensions.Plugins.Test.csproj" />
 </Solution>

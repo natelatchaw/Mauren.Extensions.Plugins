@@ -1,10 +1,10 @@
 # Mauren.Extensions.Plugins.Hosting
 
-Generic Host integration for [Mauren.Extensions.Plugins](../../README.md). It starts and stops the `IHostedService`s that plugins bring with them as the plugins load and unload.
+Generic Host integration for [Mauren.Extensions.Plugins](../../README.md). It automatically starts and stops `IHostedService` background workers bundled inside plugins as plugins load, unload, or when the host shuts down.
 
 ## Installation
 
-```
+```bash
 dotnet add package Mauren.Extensions.Plugins.Hosting
 ```
 
@@ -15,17 +15,19 @@ builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration);
 builder.Services.AddHostedServiceManager<IMyPlugin>();
 ```
 
-`AddHostedServiceManager<TContract>` registers a background service that subscribes to `IPluginLoader<TContract>` as an `IPluginLifecycleHandler<TContract>`. The loader awaits it, so a plugin's hosted services have started when `LoadAsync` returns and have stopped before the plugin is disposed.
+`AddHostedServiceManager<TContract>` registers a background service that subscribes to `IPluginLoader<TContract>` as an `IPluginLifecycleHandler<TContract>`. Once the host is running, the loader awaits it on every load and unload—so a plugin's hosted services have started when `LoadAsync` returns and have stopped before the plugin's container is disposed. Plugins loaded before the host starts are picked up automatically when the host starts.
 
 ## Behavior
 
-- **On load:** it also picks up plugins that were already loaded before the host started (it subscribes first, then enumerates `IPluginLoader<TContract>.Plugins`). It resolves every `IHostedService` from the plugin's service provider and keeps only those defined in the plugin's own assemblies. Host services copied into the plugin container are ignored. It then calls `StartAsync` on each, passing the host's `ApplicationStopping` token. A service that fails to start is logged and the others still start.
-- **On unload:** it calls `StopAsync` on that plugin's hosted services with a 5 second timeout.
-- **On host shutdown:** it stops the hosted services of all loaded plugins.
+- **On load:** Subscribes to `IPluginLoader<TContract>` first and then catches up on `IPluginLoader<TContract>.Plugins` so plugins loaded before host startup are not missed (duplicate starts are prevented). It resolves all `IHostedService` instances from the plugin's `IServiceProvider` and keeps only those defined in assemblies belonging to the plugin's `AssemblyLoadContext`—host services copied into the plugin container are ignored. Each hosted service is started via `StartAsync` with the host's `IHostApplicationLifetime.ApplicationStopping` token. If one service fails to start, the error is logged and the remaining services still start. If a plugin unloads while its services are starting, those services are stopped automatically.
+- **On unload:** Stops all running hosted services for that plugin concurrently, passing a 5-second timeout token to each `StopAsync` call. Failures are logged individually and do not prevent other services from stopping.
+- **On host shutdown:** Unsubscribes from the plugin loader first so no new plugin services start during shutdown, then stops all running hosted services across all loaded plugins concurrently (each with a 5-second timeout).
 
-A plugin only needs to register its hosted services, for example from its `Startup.ConfigureServices`:
+A plugin only needs to register its hosted services in its own container, for example from `Startup.ConfigureServices`:
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+
 public class Startup
 {
     public void ConfigureServices(IServiceCollection services)
@@ -38,5 +40,5 @@ public class Startup
 ## Related packages
 
 - `Mauren.Extensions.Plugins.Abstractions`: the contracts this package depends on.
-- `Mauren.Extensions.Plugins`: the loader implementation.
-
+- `Mauren.Extensions.Plugins`: the default loader implementation.
+- `Mauren.Extensions.Plugins.Endpoints`: exposes plugin ASP.NET Core HTTP endpoints and routable Razor components.
