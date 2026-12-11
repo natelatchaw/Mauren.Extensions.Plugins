@@ -83,7 +83,7 @@ internal sealed class PluginEndpointRouteBuilder : IEndpointRouteBuilder
         RequestDelegate wrappedDelegate = async (HttpContext httpContext) =>
         {
             IServiceProvider originalServices = httpContext.RequestServices;
-            IServiceProvider? previousContextServices = PluginRequestServicesContext.Current;
+            PluginRequestServicesScope? previousContextServiceScope = PluginRequestServicesContext.Current;
             await using AsyncServiceScope pluginServiceScope = _serviceProvider.CreateAsyncScope();
 
             try
@@ -93,7 +93,7 @@ internal sealed class PluginEndpointRouteBuilder : IEndpointRouteBuilder
                 // Set both HttpContext.RequestServices and the ambient async context so framework
                 // renderers constructed from the host scope (such as Blazor SSR) also resolve plugin services
                 httpContext.RequestServices = compositeServices;
-                PluginRequestServicesContext.Current = compositeServices;
+                PluginRequestServicesContext.Current = new PluginRequestServicesScope(compositeServices, _serviceProvider);
 
                 // Invoke the original request delegate
                 await originalDelegate.Invoke(httpContext).ConfigureAwait(false);
@@ -101,7 +101,7 @@ internal sealed class PluginEndpointRouteBuilder : IEndpointRouteBuilder
             finally
             {
                 // Restore the ambient context and the host's service provider
-                PluginRequestServicesContext.Current = previousContextServices;
+                PluginRequestServicesContext.Current = previousContextServiceScope;
                 httpContext.RequestServices = originalServices;
             }
         };

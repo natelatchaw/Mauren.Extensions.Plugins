@@ -1,4 +1,5 @@
 using Mauren.Extensions.Plugins.Endpoints.Internal;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
@@ -49,12 +50,13 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
 
     /// <summary>
     /// Synchronizes access to <see cref="_pluginEndpoints"/>, <see cref="_endpoints"/>,
+    /// <see cref="_conventions"/>, <see cref="_finallyConventions"/>,
     /// <see cref="_changeTokenSource"/>, and <see cref="_changeToken"/>.
     /// </summary>
     private readonly Lock _lock;
 
     /// <summary>
-    /// The currently registered endpoints grouped by plugin context identifier.
+    /// The currently registered base (pre-convention) endpoints grouped by plugin context identifier.
     /// </summary>
     private readonly Dictionary<String, IReadOnlyList<Endpoint>> _pluginEndpoints;
 
@@ -62,6 +64,16 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// The flattened immutable snapshot of all active plugin endpoints.
     /// </summary>
     private IReadOnlyList<Endpoint> _endpoints;
+
+    /// <summary>
+    /// Standard endpoint conventions registered via <see cref="PluginEndpointConventionBuilder.Add"/>.
+    /// </summary>
+    private readonly List<Action<EndpointBuilder>> _conventions = [];
+
+    /// <summary>
+    /// Final endpoint conventions registered via <see cref="PluginEndpointConventionBuilder.Finally"/>.
+    /// </summary>
+    private readonly List<Action<EndpointBuilder>> _finallyConventions = [];
 
     /// <summary>
     /// The cancellation token source backing <see cref="_changeToken"/>.
@@ -134,6 +146,77 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         }
     }
 
+    /// <summary>
+    /// Adds an endpoint convention to apply to all current and future endpoints exposed by this data source.
+    /// </summary>
+    ///
+    /// <param name="convention">
+    /// The convention delegate to apply to each <see cref="EndpointBuilder"/>.
+    /// </param>
+    internal void AddConvention(Action<EndpointBuilder> convention)
+    {
+        ArgumentNullException.ThrowIfNull(convention);
+        AddConventionCore(_conventions, convention);
+    }
+
+    /// <summary>
+    /// Adds a final endpoint convention to apply after all standard conventions on all current
+    /// and future endpoints exposed by this data source.
+    /// </summary>
+    ///
+    /// <param name="convention">
+    /// The final convention delegate to apply to each <see cref="EndpointBuilder"/>.
+    /// </param>
+    internal void AddFinallyConvention(Action<EndpointBuilder> convention)
+    {
+        ArgumentNullException.ThrowIfNull(convention);
+        AddConventionCore(_finallyConventions, convention);
+    }
+
+    /// <summary>
+    /// Appends <paramref name="convention"/> to <paramref name="conventions"/> and rebuilds the
+    /// active endpoint snapshot if any plugins are already registered.
+    /// </summary>
+    ///
+    /// <param name="conventions">
+    /// The target convention list (<see cref="_conventions"/> or <see cref="_finallyConventions"/>).
+    /// </param>
+    ///
+    /// <param name="convention">
+    /// The convention delegate to register.
+    /// </param>
+    private void AddConventionCore(List<Action<EndpointBuilder>> conventions, Action<EndpointBuilder> convention)
+    {
+        CancellationTokenSource? cancellationTokenSource = null;
+
+        lock (_lock)
+        {
+            conventions.Add(convention);
+
+            // Only rebuild and signal routing if plugins are already loaded;
+            // otherwise conventions will be applied automatically as plugins load
+            if (_pluginEndpoints.Count > 0)
+            {
+                try
+                {
+                    cancellationTokenSource = RebuildAndSwapTokenLocked();
+                }
+                catch
+                {
+                    // Roll back the convention if applying it to existing endpoints failed
+                    conventions.RemoveAt(conventions.Count - 1);
+                    throw;
+                }
+            }
+        }
+
+        if (cancellationTokenSource is not null)
+        {
+            cancellationTokenSource.Cancel();
+            cancellationTokenSource.Dispose();
+        }
+    }
+
     /// <inheritdoc/>
     public override IChangeToken GetChangeToken()
     {
@@ -189,10 +272,30 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
             CancellationTokenSource cancellationTokenSource;
             lock (_lock)
             {
+                Boolean hadPrevious = _pluginEndpoints.TryGetValue(pluginContext.Id, out IReadOnlyList<Endpoint>? previousEndpoints);
+
                 // Store the built endpoints under the plugin context's ID
                 _pluginEndpoints[pluginContext.Id] = endpoints;
-                // Swap the active change token and return the old cancellation token source
-                cancellationTokenSource = RebuildAndSwapTokenLocked();
+
+                try
+                {
+                    // Swap the active change token and return the old cancellation token source
+                    cancellationTokenSource = RebuildAndSwapTokenLocked();
+                }
+                catch
+                {
+                    // Roll back so a failing convention does not leave broken endpoints in the registry
+                    if (hadPrevious && previousEndpoints is not null)
+                    {
+                        _pluginEndpoints[pluginContext.Id] = previousEndpoints;
+                    }
+                    else
+                    {
+                        _pluginEndpoints.Remove(pluginContext.Id);
+                    }
+
+                    throw;
+                }
             }
 
             // Cancel the old cancellation token source
@@ -262,10 +365,13 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     private CancellationTokenSource RebuildAndSwapTokenLocked()
     {
         // Flatten all currently loaded plugins' endpoints into a fresh immutable snapshot
-        _endpoints = _pluginEndpoints.Values
+        IReadOnlyList<Endpoint> builtEndpoints = _pluginEndpoints.Values
             .SelectMany((IReadOnlyList<Endpoint> list) => list)
+            .Select(ApplyConventionsLocked)
             .ToList()
             .AsReadOnly();
+
+        _endpoints = builtEndpoints;
 
         // Swap the token before cancelling the old one so listeners immediately see the new token
         CancellationTokenSource changeTokenSource = _changeTokenSource;
@@ -275,6 +381,61 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         _changeToken = new(_changeTokenSource.Token);
         // Return the old change token source
         return changeTokenSource;
+    }
+
+    /// <summary>
+    /// Applies all registered standard and final conventions to <paramref name="endpoint"/>.
+    /// Must be called while holding <see cref="_lock"/>.
+    /// </summary>
+    ///
+    /// <param name="endpoint">
+    /// The base plugin <see cref="Endpoint"/> to customize.
+    /// </param>
+    ///
+    /// <returns>
+    /// A new <see cref="Endpoint"/> with conventions applied, or <paramref name="endpoint"/>
+    /// unchanged if no conventions are registered.
+    /// </returns>
+    private Endpoint ApplyConventionsLocked(Endpoint endpoint)
+    {
+        // Avoid rebuilding endpoints when no host conventions were configured
+        if (_conventions.Count == 0 && _finallyConventions.Count == 0)
+        {
+            return endpoint;
+        }
+
+        EndpointBuilder builder = endpoint switch
+        {
+            RouteEndpoint routeEndpoint => new RouteEndpointBuilder(routeEndpoint.RequestDelegate,
+                routeEndpoint.RoutePattern, routeEndpoint.Order)
+            {
+                DisplayName = routeEndpoint.DisplayName,
+                ApplicationServices = _hostServiceProvider,
+            },
+            _ => new DefaultEndpointBuilder
+            {
+                RequestDelegate = endpoint.RequestDelegate,
+                DisplayName = endpoint.DisplayName,
+                ApplicationServices = _hostServiceProvider,
+            },
+        };
+
+        foreach (Object metadata in endpoint.Metadata)
+        {
+            builder.Metadata.Add(metadata);
+        }
+
+        foreach (Action<EndpointBuilder> convention in _conventions)
+        {
+            convention.Invoke(builder);
+        }
+
+        foreach (Action<EndpointBuilder> finallyConvention in _finallyConventions)
+        {
+            finallyConvention.Invoke(builder);
+        }
+
+        return builder.Build();
     }
 
     /// <inheritdoc/>
@@ -287,4 +448,13 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
             _changeTokenSource.Dispose();
         }
     }
+}
+
+/// <summary>
+/// Minimal <see cref="EndpointBuilder"/> for customizing non-<see cref="RouteEndpoint"/> instances.
+/// </summary>
+file sealed class DefaultEndpointBuilder : EndpointBuilder
+{
+    /// <inheritdoc />
+    public override Endpoint Build() => new(RequestDelegate, new EndpointMetadataCollection(Metadata), DisplayName);
 }

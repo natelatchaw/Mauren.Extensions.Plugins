@@ -53,6 +53,47 @@ public sealed class HostedServiceManagerTests
         }
         """;
 
+    private const String StoppingTokenObserverPluginSource = """
+        using System;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Microsoft.Extensions.DependencyInjection;
+        using Microsoft.Extensions.Hosting;
+        using Mauren.Extensions.Plugins.Test.Infrastructure;
+
+        public sealed class TokenObserverPlugin : ITestPlugin
+        {
+            public string Name => "TokenObserver";
+        }
+
+        public sealed class TokenObserverWorker(TestEventRecorder recorder) : IHostedService
+        {
+            private CancellationToken _startToken;
+
+            public Task StartAsync(CancellationToken cancellationToken)
+            {
+                _startToken = cancellationToken;
+                recorder.Record($"StartTokenCancelled:{cancellationToken.IsCancellationRequested}");
+                cancellationToken.Register(() => recorder.Record("LinkedTokenCallbackFired"));
+                return Task.CompletedTask;
+            }
+
+            public Task StopAsync(CancellationToken cancellationToken)
+            {
+                recorder.Record($"StopObservedCancelled:{_startToken.IsCancellationRequested}");
+                return Task.CompletedTask;
+            }
+        }
+
+        public sealed class Startup
+        {
+            public void ConfigureServices(IServiceCollection services)
+            {
+                services.AddHostedService<TokenObserverWorker>();
+            }
+        }
+        """;
+
     private static IHost CreateHost(
         TestEventRecorder recorder,
         Action<IServiceCollection>? configureServices = null,
@@ -270,6 +311,66 @@ public sealed class HostedServiceManagerTests
         {
             await host.StopAsync();
         }
+    }
+
+    [TestMethod]
+    public async Task UnloadPlugin_CancelsPerPluginLinkedStoppingTokenWithoutCancellingHostLifetime()
+    {
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(StoppingTokenObserverPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using IHost host = CreateHost(recorder);
+
+        await host.StartAsync();
+        try
+        {
+            IHostApplicationLifetime lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+            IPluginLoader<ITestPlugin> loader = host.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+            String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+            CollectionAssert.Contains(recorder.Events.ToList(), "StartTokenCancelled:False");
+            CollectionAssert.DoesNotContain(recorder.Events.ToList(), "LinkedTokenCallbackFired");
+
+            await loader.UnloadAsync(id);
+
+            Assert.IsFalse(lifetime.ApplicationStopping.IsCancellationRequested,
+                "Unloading a plugin must only cancel its per-plugin linked token, not the host ApplicationStopping token.");
+
+            List<String> events = recorder.Events.ToList();
+            Int32 callbackIndex = events.IndexOf("LinkedTokenCallbackFired");
+            Int32 stopIndex = events.IndexOf("StopObservedCancelled:True");
+
+            Assert.IsGreaterThanOrEqualTo(0, callbackIndex, "Expected per-plugin stopping token callbacks to fire on unload.");
+            Assert.IsGreaterThanOrEqualTo(0, stopIndex, "Expected StopAsync to observe the cancelled per-plugin token.");
+            Assert.IsLessThan(stopIndex, callbackIndex, "Linked stopping token should be cancelled before StopAsync runs.");
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task HostShutdown_CancelsLinkedPerPluginStoppingTokenForLoadedPlugins()
+    {
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(StoppingTokenObserverPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using IHost host = CreateHost(recorder);
+
+        await host.StartAsync();
+
+        IPluginLoader<ITestPlugin> loader = host.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        await host.StopAsync();
+
+        List<String> events = recorder.Events.ToList();
+        Assert.AreEqual(1, events.Count(e => e == "LinkedTokenCallbackFired"));
+        CollectionAssert.Contains(events, "StopObservedCancelled:True");
     }
 
     private sealed class HostDefinedHostedService(TestEventRecorder recorder) : IHostedService

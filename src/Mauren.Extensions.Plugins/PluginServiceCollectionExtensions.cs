@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using System;
 using System.Collections.Generic;
 
+// ReSharper disable once CheckNamespace - Dependency Injection extensions
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
@@ -65,7 +66,8 @@ public static class PluginServiceCollectionExtensions
     /// <returns>
     /// The <see cref="IServiceCollection"/> for chaining.
     /// </returns>
-    public static IServiceCollection AddPluginLoader<TContract>(this IServiceCollection services, IConfiguration configuration, Action<PluginLoaderOptions>? configureOptions = null)
+    public static IServiceCollection AddPluginLoader<TContract>(this IServiceCollection services,
+        IConfiguration configuration, Action<PluginLoaderOptions>? configureOptions = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -82,49 +84,56 @@ public static class PluginServiceCollectionExtensions
         services.TryAddSingleton<IPluginTypeDiscoverer<TContract>, PluginTypeDiscoverer<TContract>>();
 
         Boolean alreadyRegistered = false;
-        for (Int32 i = 0; i < services.Count; i++)
+        foreach (ServiceDescriptor service in services)
         {
-            if (services[i].ServiceType == typeof(IPluginLoader<TContract>))
+            if (service.ServiceType == typeof(IPluginLoader<TContract>))
             {
                 alreadyRegistered = true;
                 break;
             }
         }
 
-        if (alreadyRegistered is false)
+        if (!alreadyRegistered)
         {
             // Add the contract-specific plugin loader as a singleton service
-            services.AddSingleton<IPluginLoader<TContract>>((IServiceProvider serviceProvider) =>
+            services.AddSingleton<IPluginLoader<TContract>>(serviceProvider =>
             {
-                ILogger<PluginLoader<TContract>> logger = serviceProvider.GetService<ILogger<PluginLoader<TContract>>>() switch
-                {
-                    ILogger<PluginLoader<TContract>> value => value,
-                    _ => new NullLogger<PluginLoader<TContract>>(),
-                };
+                ILogger<PluginLoader<TContract>> logger =
+                    serviceProvider.GetService<ILogger<PluginLoader<TContract>>>() switch
+                    {
+                        { } value => value,
+                        _ => new NullLogger<PluginLoader<TContract>>(),
+                    };
 
-                IPluginLoadContextFactory pluginLoadContextFactory = serviceProvider.GetRequiredService<IPluginLoadContextFactory>();
-                IPluginContainerFactory pluginContainerFactory = serviceProvider.GetRequiredService<IPluginContainerFactory>();
-                IPluginTypeDiscoverer<TContract> pluginTypeDiscoverer = serviceProvider.GetRequiredService<IPluginTypeDiscoverer<TContract>>();
+                IPluginLoadContextFactory pluginLoadContextFactory =
+                    serviceProvider.GetRequiredService<IPluginLoadContextFactory>();
+                IPluginContainerFactory pluginContainerFactory =
+                    serviceProvider.GetRequiredService<IPluginContainerFactory>();
+                IPluginTypeDiscoverer<TContract> pluginTypeDiscoverer =
+                    serviceProvider.GetRequiredService<IPluginTypeDiscoverer<TContract>>();
 
                 // Get a reference to the host application's service provider
                 IServiceProvider hostProvider = serviceProvider;
                 // Build the collection of host service descriptors to propagate into plugin containers
-                List<ServiceDescriptor> hostServiceDescriptors = BuildHostServiceDescriptors(services, hostProvider, configuration, options);
+                List<ServiceDescriptor> hostServiceDescriptors =
+                    BuildHostServiceDescriptors(services, hostProvider, configuration, options);
 
                 // Get the service registration strategy if provided via options (or the default strategy)
-                IServiceRegistrationStrategy serviceRegistrationStrategy = options.ServiceRegistrationStrategy ?? new StartupServiceRegistrationStrategy(configuration);
+                IServiceRegistrationStrategy serviceRegistrationStrategy = options.ServiceRegistrationStrategy ??
+                                                                           new StartupServiceRegistrationStrategy(
+                                                                               configuration);
 
                 // Construct a plugin loader instance and return it
-                return new PluginLoader<TContract>(logger, pluginLoadContextFactory, pluginTypeDiscoverer, pluginContainerFactory, serviceRegistrationStrategy, hostProvider, hostServiceDescriptors);
+                return new PluginLoader<TContract>(logger, pluginLoadContextFactory, pluginTypeDiscoverer,
+                    pluginContainerFactory, serviceRegistrationStrategy, hostProvider, hostServiceDescriptors);
             });
 
             // Also expose this contract's loader through the non-generic IPluginLoader interface
             // so multi-contract applications can enumerate all loaders via IEnumerable<IPluginLoader>
-            services.AddSingleton<IPluginLoader>((IServiceProvider serviceProvider) =>
-            {
-                return serviceProvider.GetRequiredService<IPluginLoader<TContract>>();
-            });
+            services.AddSingleton<IPluginLoader>(serviceProvider =>
+                serviceProvider.GetRequiredService<IPluginLoader<TContract>>());
         }
+
         // Return the service collection for chaining
         return services;
     }
@@ -173,7 +182,7 @@ public static class PluginServiceCollectionExtensions
             descriptors.Add(ServiceDescriptor.Singleton(typeof(ILogger<>), typeof(Logger<>)));
 
             // Host environment, if running under a Generic Host
-            if (hostProvider.GetService<IHostEnvironment>() is IHostEnvironment hostEnvironment)
+            if (hostProvider.GetService<IHostEnvironment>() is { } hostEnvironment)
             {
                 descriptors.Add(ServiceDescriptor.Singleton(typeof(IHostEnvironment), hostEnvironment));
             }

@@ -1,9 +1,8 @@
-﻿using Mauren.Extensions.Plugins.Internal;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.Loader;
+using Mauren.Extensions.Plugins.Internal;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -16,11 +15,11 @@ internal sealed class PluginTypeDiscoverer<TContract> : IPluginTypeDiscoverer<TC
         // Get a list of applicable types from the assembly load context
         List<Type> discovered = assemblyLoadContext.Assemblies
             // Select loadable exported types from each assembly
-            .SelectMany((Assembly assembly) => assembly.GetLoadableExportedTypes())
+            .SelectMany(assembly => assembly.GetLoadableExportedTypes())
             // Filter to types assignable to the generic type parameter
-            .Where((Type type) => typeof(TContract).IsAssignableFrom(type))
+            .Where(type => typeof(TContract).IsAssignableFrom(type))
             // Filter to non-abstract classes
-            .Where((Type type) => type is { IsClass: true, IsAbstract: false })
+            .Where(type => type is { IsClass: true, IsAbstract: false })
             // Create a list from results
             .ToList();
 

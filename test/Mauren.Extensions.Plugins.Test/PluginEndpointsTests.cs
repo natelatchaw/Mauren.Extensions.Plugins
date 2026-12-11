@@ -1,5 +1,6 @@
 ﻿using Mauren.Extensions.Plugins.Endpoints;
 using Mauren.Extensions.Plugins.Test.Infrastructure;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -55,7 +56,8 @@ public sealed class PluginEndpointsTests
         TestEventRecorder recorder,
         Action<IServiceCollection>? configureServices = null,
         Action<PluginLoaderOptions>? configureLoader = null,
-        Action<PluginEndpointOptions>? configureEndpoints = null)
+        Action<PluginEndpointOptions>? configureEndpoints = null,
+        Action<PluginEndpointConventionBuilder>? configureConventions = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Services.AddSingleton(recorder);
@@ -69,7 +71,8 @@ public sealed class PluginEndpointsTests
 
         WebApplication app = builder.Build();
         Int32 beforeCount = ((IEndpointRouteBuilder)app).DataSources.Count;
-        app.MapPluginEndpoints<ITestPlugin>();
+        PluginEndpointConventionBuilder conventionBuilder = app.MapPluginEndpoints<ITestPlugin>();
+        configureConventions?.Invoke(conventionBuilder);
         EndpointDataSource pluginDataSource = ((IEndpointRouteBuilder)app).DataSources.Skip(beforeCount).Single();
 
         return (app, pluginDataSource);
@@ -434,6 +437,246 @@ public sealed class PluginEndpointsTests
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => throwEndpoint.RequestDelegate!(throwingContext));
             Assert.AreSame(hostScope.ServiceProvider, throwingContext.RequestServices);
         }
+    }
+
+    [TestMethod]
+    public async Task MapPluginEndpoints_AppliesChainedConventionsOnLoadAndReload()
+    {
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(BasicEndpointsPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        (WebApplication app, EndpointDataSource dataSource) = CreateWebApp(
+            recorder,
+            configureConventions: conventions => conventions
+                .RequireAuthorization("PluginPolicy")
+                .WithMetadata("HostGlobalMetadata"));
+
+        await using (app)
+        {
+            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            IFileInfo file = fileProvider.GetFileInfo(compiled.RelativePath);
+
+            await loader.LoadAsync(file);
+
+            RouteEndpoint routeEndpoint = (RouteEndpoint)dataSource.Endpoints.Single();
+            IReadOnlyList<IAuthorizeData> authMetadata = routeEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>();
+            Assert.AreEqual(1, authMetadata.Count);
+            Assert.AreEqual("PluginPolicy", authMetadata[0].Policy);
+
+            List<String> stringMetadata = routeEndpoint.Metadata.GetOrderedMetadata<String>().ToList();
+            CollectionAssert.Contains(stringMetadata, "CustomEndpointMetadata");
+            CollectionAssert.Contains(stringMetadata, "HostGlobalMetadata");
+
+            // Reload and confirm conventions remain applied
+            recorder.CurrentVersion = "v2";
+            await loader.LoadAsync(file);
+
+            RouteEndpoint reloadedEndpoint = (RouteEndpoint)dataSource.Endpoints.Single();
+            Assert.AreEqual("PluginPolicy", reloadedEndpoint.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
+            CollectionAssert.Contains(reloadedEndpoint.Metadata.GetOrderedMetadata<String>().ToList(), "HostGlobalMetadata");
+
+            (Int32 status, String body) = await InvokeEndpointAsync(app.Services, reloadedEndpoint, "/plugin/hello");
+            Assert.AreEqual(200, status);
+            Assert.AreEqual("HelloFromPlugin:v2", body);
+        }
+    }
+
+    [TestMethod]
+    public async Task MapPluginEndpoints_AppliesConventionsToPreLoadedPluginsWithoutDoubleApplication()
+    {
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(BasicEndpointsPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(recorder);
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration, options =>
+        {
+            options.ForwardHostService<TestEventRecorder>();
+        });
+        builder.Services.AddPluginEndpoints<ITestPlugin>();
+
+        await using WebApplication app = builder.Build();
+        IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        // Load plugin BEFORE MapPluginEndpoints and BEFORE conventions are registered
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        Int32 beforeCount = ((IEndpointRouteBuilder)app).DataSources.Count;
+        PluginEndpointConventionBuilder conventionBuilder = app.MapPluginEndpoints<ITestPlugin>();
+        EndpointDataSource dataSource = ((IEndpointRouteBuilder)app).DataSources.Skip(beforeCount).Single();
+
+        IChangeToken tokenBeforeFirst = dataSource.GetChangeToken();
+        conventionBuilder.RequireAuthorization("PreLoadedPolicy");
+        Assert.IsTrue(tokenBeforeFirst.HasChanged, "Change token must fire when adding a convention with pre-loaded plugins.");
+
+        IChangeToken tokenBeforeSecond = dataSource.GetChangeToken();
+        conventionBuilder.WithMetadata("SecondConvention");
+        Assert.IsTrue(tokenBeforeSecond.HasChanged, "Change token must fire when chaining additional conventions.");
+
+        RouteEndpoint routeEndpoint = (RouteEndpoint)dataSource.Endpoints.Single();
+        IReadOnlyList<IAuthorizeData> authMetadata = routeEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>();
+        Assert.AreEqual(1, authMetadata.Count, "Earlier conventions must not be applied more than once.");
+        Assert.AreEqual("PreLoadedPolicy", authMetadata[0].Policy);
+
+        List<String> stringMetadata = routeEndpoint.Metadata.GetOrderedMetadata<String>().ToList();
+        CollectionAssert.Contains(stringMetadata, "CustomEndpointMetadata");
+        CollectionAssert.Contains(stringMetadata, "SecondConvention");
+    }
+
+    [TestMethod]
+    public async Task MapPluginEndpoints_RunsFinallyConventionsAfterAllStandardConventions()
+    {
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(BasicEndpointsPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        (WebApplication app, EndpointDataSource dataSource) = CreateWebApp(
+            recorder,
+            configureConventions: conventions =>
+            {
+                conventions.Add(builder => builder.Metadata.Add("Conv:First"));
+                conventions.Finally(builder => builder.Metadata.Add("Conv:Last"));
+                conventions.Add(builder => builder.Metadata.Add("Conv:Second"));
+                conventions.Finally(builder => builder.Metadata.Add("Conv:VeryLast"));
+            });
+
+        await using (app)
+        {
+            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+            RouteEndpoint routeEndpoint = (RouteEndpoint)dataSource.Endpoints.Single();
+            List<String> ordered = routeEndpoint.Metadata
+                .GetOrderedMetadata<String>()
+                .Where(m => m.StartsWith("Conv:", StringComparison.Ordinal))
+                .ToList();
+
+            CollectionAssert.AreEqual(
+                new[] { "Conv:First", "Conv:Second", "Conv:Last", "Conv:VeryLast" },
+                ordered);
+        }
+    }
+
+    [TestMethod]
+    public async Task MapPluginEndpoints_ConventionReceivesHostApplicationServicesAndCanWrapRequestDelegate()
+    {
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(BasicEndpointsPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        Boolean sawHostRecorder = false;
+
+        (WebApplication app, EndpointDataSource dataSource) = CreateWebApp(
+            recorder,
+            configureConventions: conventions => conventions.Add(builder =>
+            {
+                sawHostRecorder = ReferenceEquals(builder.ApplicationServices.GetService<TestEventRecorder>(), recorder);
+
+                if (builder.RequestDelegate is RequestDelegate next)
+                {
+                    builder.RequestDelegate = async httpContext =>
+                    {
+                        httpContext.Response.Headers["X-Plugin-Convention"] = "applied";
+                        await next(httpContext);
+                    };
+                }
+            }));
+
+        await using (app)
+        {
+            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+            Assert.IsTrue(sawHostRecorder, "EndpointBuilder.ApplicationServices should resolve host services.");
+
+            RouteEndpoint routeEndpoint = (RouteEndpoint)dataSource.Endpoints.Single();
+
+            await using AsyncServiceScope hostRequestScope = app.Services.CreateAsyncScope();
+            DefaultHttpContext httpContext = new()
+            {
+                RequestServices = hostRequestScope.ServiceProvider,
+            };
+            httpContext.Request.Method = HttpMethods.Get;
+            httpContext.Request.Path = "/plugin/hello";
+            httpContext.Response.Body = new MemoryStream();
+            httpContext.SetEndpoint(routeEndpoint);
+
+            await routeEndpoint.RequestDelegate!(httpContext);
+
+            httpContext.Response.Body.Position = 0;
+            using StreamReader reader = new(httpContext.Response.Body, Encoding.UTF8);
+            String body = await reader.ReadToEndAsync();
+
+            Assert.AreEqual(200, httpContext.Response.StatusCode);
+            Assert.AreEqual("applied", httpContext.Response.Headers["X-Plugin-Convention"].ToString());
+            Assert.AreEqual("HelloFromPlugin:v1", body);
+        }
+    }
+
+    [TestMethod]
+    public async Task MapPluginEndpoints_InsideMapGroup_CombinesGroupPrefixAndConventions()
+    {
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(BasicEndpointsPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(recorder);
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration, options =>
+        {
+            options.ForwardHostService<TestEventRecorder>();
+        });
+        builder.Services.AddPluginEndpoints<ITestPlugin>();
+
+        await using WebApplication app = builder.Build();
+
+        RouteGroupBuilder group = app.MapGroup("/plugins")
+            .RequireAuthorization("GroupPolicy");
+        group.MapPluginEndpoints<ITestPlugin>()
+            .WithMetadata("PluginSpecificMetadata");
+
+        IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        RouteEndpoint groupedEndpoint = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(ds => ds.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Single(e => e.RoutePattern.RawText == "/plugins/plugin/hello");
+
+        Assert.AreEqual("GroupPolicy", groupedEndpoint.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
+        List<String> stringMetadata = groupedEndpoint.Metadata.GetOrderedMetadata<String>().ToList();
+        CollectionAssert.Contains(stringMetadata, "CustomEndpointMetadata");
+        CollectionAssert.Contains(stringMetadata, "PluginSpecificMetadata");
+
+        (Int32 status, String body) = await InvokeEndpointAsync(app.Services, groupedEndpoint, "/plugins/plugin/hello");
+        Assert.AreEqual(200, status);
+        Assert.AreEqual("HelloFromPlugin:v1", body);
+    }
+
+    [TestMethod]
+    public async Task MapPluginEndpoints_AndConventionBuilder_ThrowOnNullArguments()
+    {
+        IEndpointRouteBuilder? nullRouteBuilder = null;
+        Assert.ThrowsExactly<ArgumentNullException>(() => nullRouteBuilder!.MapPluginEndpoints<ITestPlugin>());
+
+        TestEventRecorder recorder = new();
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(recorder);
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginEndpoints<ITestPlugin>();
+
+        await using WebApplication app = builder.Build();
+        PluginEndpointConventionBuilder conventionBuilder = app.MapPluginEndpoints<ITestPlugin>();
+
+        Assert.ThrowsExactly<ArgumentNullException>(() => conventionBuilder.Add(null!));
+        Assert.ThrowsExactly<ArgumentNullException>(() => conventionBuilder.Finally(null!));
     }
 
     private sealed class CustomEndpointStrategy : IEndpointRegistrationStrategy

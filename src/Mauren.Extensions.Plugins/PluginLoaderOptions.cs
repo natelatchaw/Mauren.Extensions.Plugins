@@ -58,7 +58,7 @@ public sealed class PluginLoaderOptions
     /// </summary>
     ///
     /// <param name="serviceType">
-    /// The service type registered in the host container to forward. May be a closed type
+    /// The service type registered in the host container to forward. It may be a closed type
     /// or an open generic type definition.
     /// </param>
     ///

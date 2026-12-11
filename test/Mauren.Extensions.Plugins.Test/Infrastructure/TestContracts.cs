@@ -112,6 +112,15 @@ public sealed class HostOnlyService(String value = "from-host")
 }
 
 /// <summary>
+/// Host-side holder exposing a dynamically discovered plugin child component type
+/// to host pages and cross-plugin pages in Razor component tests.
+/// </summary>
+public sealed class PluginWidgetHolder
+{
+    public Type? WidgetType { get; set; }
+}
+
+/// <summary>
 /// Minimal Blazor root component shell used to test <c>AddRazorComponents&lt;TestRouterApp&gt;</c>.
 /// </summary>
 public sealed class TestRouterApp : ComponentBase
@@ -143,5 +152,28 @@ public sealed class HostOnlyPage : ComponentBase
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         builder.AddContent(0, "Host Page");
+    }
+}
+
+/// <summary>
+/// Host-owned routable Razor component that renders a dynamically supplied plugin child component
+/// outside any plugin endpoint, verifying host-scope plugin DI activation.
+/// </summary>
+[Route("/host-widget-page")]
+public sealed class HostWidgetHostPage : ComponentBase
+{
+    [Inject]
+    private PluginWidgetHolder Holder { get; set; } = default!;
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        builder.OpenElement(0, "section");
+        builder.AddAttribute(1, "id", "host-widget-host");
+        if (Holder.WidgetType is not null)
+        {
+            builder.OpenComponent(2, Holder.WidgetType);
+            builder.CloseComponent();
+        }
+        builder.CloseElement();
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Microsoft.AspNetCore.Components;
 
 namespace Mauren.Extensions.Plugins.Endpoints.Internal;
 
@@ -34,4 +35,24 @@ internal static class AssemblyExtensions
             return exception.Types.OfType<Type>();
         }
     }
+
+    /// <summary>
+    /// Determines whether <paramref name="assembly"/> contains at least one public, concrete
+    /// <see cref="IComponent"/> decorated with <see cref="RouteAttribute"/>.
+    /// </summary>
+    ///
+    /// <param name="assembly">
+    /// The <see cref="Assembly"/> to inspect.
+    /// </param>
+    ///
+    /// <returns>
+    /// <see langword="true"/> if <paramref name="assembly"/> defines at least one routable Razor component;
+    /// otherwise, <see langword="false"/>.
+    /// </returns>
+    public static Boolean HasRoutableComponents(this Assembly assembly) => assembly.GetLoadableTypes().Any(type =>
+        type.IsClass &&
+        !type.IsAbstract &&
+        type.IsPublic &&
+        typeof(IComponent).IsAssignableFrom(type) &&
+        type.IsDefined(typeof(RouteAttribute), inherit: false));
 }

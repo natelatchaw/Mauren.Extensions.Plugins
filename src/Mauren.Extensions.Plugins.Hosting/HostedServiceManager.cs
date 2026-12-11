@@ -42,7 +42,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     /// A thread-safe registry tracking running hosted services, keyed by the
     /// plugin context identifier.
     /// </summary>
-    private readonly ConcurrentDictionary<String, IEnumerable<IHostedService>> _runningHostedServices;
+    private readonly ConcurrentDictionary<String, PluginHostedServicesEntry> _runningHostedServices;
 
     /// <summary>
     /// The active subscription handle registered with <see cref="_pluginLoader"/> while the host is running.
@@ -144,7 +144,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
         {
             // Get a collection of all hosted services from the plugin context's service provider
             List<IHostedService> hostedServices = pluginContext.Provider.GetServices<IHostedService>()
-                .Where((IHostedService hostedService) =>
+                .Where(hostedService =>
                 {
                     // Get the Assembly in which the hosted service is defined
                     Assembly serviceAssembly = hostedService.GetType().Assembly;
@@ -159,39 +159,78 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
             if (hostedServices.Count == 0) return;
 
             if (_logger.IsEnabled(LogLevel.Information))
-                _logger.Log(LogLevel.Information, "Starting {count} hosted services for plugin {id}", hostedServices.Count, pluginContext.Id);
+                _logger.Log(LogLevel.Information, "Starting {count} hosted services for plugin {id}",
+                    hostedServices.Count, pluginContext.Id);
+
+            // Link a per-plugin token to host shutdown so callbacks registered by plugin services
+            // are detached from ApplicationStopping when this plugin unloads
+            CancellationTokenSource stoppingTokenSource = CancellationTokenSource.CreateLinkedTokenSource(
+                _hostApplicationLifetime.ApplicationStopping);
+            CancellationToken stoppingToken = stoppingTokenSource.Token;
 
             // Reserve the plugin's slot before starting anything; if one is already held, the plugin
             // was started already (e.g. seen by both the catch-up snapshot and the loaded event)
-            List<IHostedService> reservation = new();
-            if (_runningHostedServices.TryAdd(pluginContext.Id, reservation) is false) return;
-
-            // Iterate over the collection of hosted services
-            foreach (IHostedService hostedService in hostedServices)
+            PluginHostedServicesEntry reservation = new([], stoppingTokenSource);
+            if (!_runningHostedServices.TryAdd(pluginContext.Id, reservation))
             {
-                try
-                {
-                    // Start the hosted service and provide the host application's stopping cancellation token
-                    await hostedService.StartAsync(_hostApplicationLifetime.ApplicationStopping).ConfigureAwait(false);
-                }
-                catch (Exception exception)
-                {
-                    if (_logger.IsEnabled(LogLevel.Error))
-                        _logger.Log(LogLevel.Error, exception, "Plugin hosted service '{serviceType}' in plugin '{pluginId}' failed to start.", hostedService.GetType(), pluginContext.Id);
-                }
+                reservation.DisposeTokenSource();
+                return;
             }
 
-            // Replace the reservation with the started hosted services
-            if (_runningHostedServices.TryUpdate(pluginContext.Id, hostedServices, reservation) is false)
+            Boolean promoted = false;
+            try
             {
-                // The plugin was unloaded while its services were starting; stop them again
-                await StopHostedServicesAsync(pluginContext.Id, hostedServices).ConfigureAwait(false);
+                // Iterate over the collection of hosted services
+                foreach (IHostedService hostedService in hostedServices)
+                {
+                    if (stoppingToken.IsCancellationRequested) break;
+
+                    try
+                    {
+                        // Start the hosted service and provide the per-plugin stopping cancellation token
+                        await hostedService.StartAsync(stoppingToken).ConfigureAwait(false);
+                    }
+                    catch (Exception exception)
+                    {
+                        if (_logger.IsEnabled(LogLevel.Error))
+                        {
+                            _logger.Log(LogLevel.Error, exception,
+                                "Plugin hosted service '{serviceType}' in plugin '{pluginId}' failed to start.",
+                                hostedService.GetType(), pluginContext.Id);
+                        }
+                    }
+                }
+
+                PluginHostedServicesEntry active = new(hostedServices, stoppingTokenSource);
+                // Replace the reservation with the started hosted services
+                if (_runningHostedServices.TryUpdate(pluginContext.Id, active, reservation))
+                {
+                    promoted = true;
+                }
+                else
+                {
+                    // The plugin was unloaded while its services were starting; stop them and release the CTS
+                    await StopEntryAsync(pluginContext.Id, active).ConfigureAwait(false);
+                    promoted = true;
+                }
+            }
+            finally
+            {
+                // Clean up the reservation if an unexpected exception occurred before promotion
+                if (!promoted)
+                {
+                    _runningHostedServices.TryRemove(
+                        new KeyValuePair<String, PluginHostedServicesEntry>(pluginContext.Id, reservation));
+                    reservation.Cancel();
+                    reservation.DisposeTokenSource();
+                }
             }
         }
         catch (Exception exception)
         {
             if (_logger.IsEnabled(LogLevel.Error))
-                _logger.Log(LogLevel.Error, exception, "Could not resolve or start hosted services from plugin {pluginId}", pluginContext.Id);
+                _logger.Log(LogLevel.Error, exception,
+                    "Could not resolve or start hosted services from plugin {pluginId}", pluginContext.Id);
         }
     }
 
@@ -210,16 +249,48 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     private async Task StopPluginAsync(String pluginId)
     {
         // Try to remove the hosted services from the registry under the plugin context's id
-        if (_runningHostedServices.TryRemove(pluginId, out IEnumerable<IHostedService>? hostedServices) is false)
+        if (!_runningHostedServices.TryRemove(pluginId, out PluginHostedServicesEntry? entry))
         {
             if (_logger.IsEnabled(LogLevel.Debug))
+            {
                 _logger.Log(LogLevel.Debug, "No hosted services were running for plugin '{pluginId}'", pluginId);
+            }
 
             // Return, nothing to do
             return;
         }
 
-        await StopHostedServicesAsync(pluginId, hostedServices).ConfigureAwait(false);
+        await StopEntryAsync(pluginId, entry).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Cancels the plugin's linked stopping token, stops all hosted services in <paramref name="entry"/>,
+    /// and disposes the linked <see cref="CancellationTokenSource"/> to detach from host shutdown.
+    /// </summary>
+    ///
+    /// <param name="pluginId">
+    /// The identifier of the plugin being stopped.
+    /// </param>
+    ///
+    /// <param name="entry">
+    /// The tracked <see cref="PluginHostedServicesEntry"/> containing the plugin's hosted services
+    /// and linked stopping token source.
+    /// </param>
+    ///
+    /// <returns>
+    /// A <see cref="Task"/> that represents the asynchronous stop operation.
+    /// </returns>
+    private async Task StopEntryAsync(String pluginId, PluginHostedServicesEntry entry)
+    {
+        try
+        {
+            entry.Cancel();
+            await StopHostedServicesAsync(pluginId, entry.Services).ConfigureAwait(false);
+        }
+        finally
+        {
+            entry.DisposeTokenSource();
+        }
     }
 
     /// <summary>
@@ -281,5 +352,62 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
 
         // Wait for all hosted services to stop
         await Task.WhenAll(stopHostedServiceTasks).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Tracks the running <see cref="IHostedService"/> instances and linked stopping
+    /// <see cref="CancellationTokenSource"/> for a single loaded plugin.
+    /// </summary>
+    ///
+    /// <param name="services">
+    /// The plugin-defined <see cref="IHostedService"/> instances tracked by this entry.
+    /// </param>
+    ///
+    /// <param name="stoppingTokenSource">
+    /// The per-plugin <see cref="CancellationTokenSource"/> linked to host application shutdown.
+    /// </param>
+    private sealed class PluginHostedServicesEntry(
+        IReadOnlyList<IHostedService> services,
+        CancellationTokenSource stoppingTokenSource)
+    {
+        /// <summary>
+        /// Tracks whether the linked <see cref="CancellationTokenSource"/> has already been disposed
+        /// (<c>1</c> if disposed, <c>0</c> otherwise).
+        /// </summary>
+        private Int32 _disposed;
+
+        /// <summary>
+        /// Gets the plugin-defined <see cref="IHostedService"/> instances tracked by this entry.
+        /// </summary>
+        public IReadOnlyList<IHostedService> Services { get; } = services;
+
+        /// <summary>
+        /// Cancels the plugin's linked stopping token if it has not already been disposed.
+        /// </summary>
+        public void Cancel()
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+
+            try
+            {
+                stoppingTokenSource.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed concurrently
+            }
+        }
+
+        /// <summary>
+        /// Disposes the plugin's linked <see cref="CancellationTokenSource"/> at most once,
+        /// detaching it from the host's stopping token.
+        /// </summary>
+        public void DisposeTokenSource()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                stoppingTokenSource.Dispose();
+            }
+        }
     }
 }

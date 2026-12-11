@@ -47,14 +47,7 @@ internal sealed class RazorComponentEndpointMapper<TRootComponent> : IPluginEndp
 
         foreach (Assembly assembly in assemblies)
         {
-            Boolean hasRoutableComponent = assembly.GetLoadableTypes().Any((Type type) =>
-                type.IsClass &&
-                type.IsAbstract is false &&
-                type.IsPublic &&
-                typeof(IComponent).IsAssignableFrom(type) &&
-                type.IsDefined(typeof(RouteAttribute), inherit: false));
-
-            if (hasRoutableComponent)
+            if (assembly.HasRoutableComponents())
             {
                 componentAssemblies.Add(assembly);
             }

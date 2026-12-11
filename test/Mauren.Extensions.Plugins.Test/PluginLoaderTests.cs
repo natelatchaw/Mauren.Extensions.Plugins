@@ -35,6 +35,41 @@ public sealed class PluginLoaderTests
         }
         """;
 
+    private const String DisposableServicesPluginSource = """
+        using System;
+        using System.Threading.Tasks;
+        using Microsoft.Extensions.DependencyInjection;
+        using Mauren.Extensions.Plugins.Test.Infrastructure;
+
+        public sealed class DisposablePlugin : ITestPlugin
+        {
+            public string Name => "Disposable";
+        }
+
+        public sealed class SyncDisposableService(TestEventRecorder recorder) : IDisposable
+        {
+            public void Dispose() => recorder.Record("SyncDisposed");
+        }
+
+        public sealed class AsyncDisposableService(TestEventRecorder recorder) : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync()
+            {
+                recorder.Record("AsyncDisposed");
+                return ValueTask.CompletedTask;
+            }
+        }
+
+        public sealed class Startup
+        {
+            public void ConfigureServices(IServiceCollection services)
+            {
+                services.AddSingleton<SyncDisposableService>();
+                services.AddSingleton<AsyncDisposableService>();
+            }
+        }
+        """;
+
     private static ServiceProvider CreateHostProvider(
         Action<IServiceCollection>? configureServices = null,
         Action<PluginLoaderOptions>? configureLoader = null)
@@ -189,44 +224,9 @@ public sealed class PluginLoaderTests
     [TestMethod]
     public async Task UnloadAsync_LoadedPlugin_RemovesFromRegistryDisposesServicesAndUnloadsContext()
     {
-        const String disposablePluginSource = """
-            using System;
-            using System.Threading.Tasks;
-            using Microsoft.Extensions.DependencyInjection;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
-
-            public sealed class DisposablePlugin : ITestPlugin
-            {
-                public string Name => "Disposable";
-            }
-
-            public sealed class SyncDisposableService(TestEventRecorder recorder) : IDisposable
-            {
-                public void Dispose() => recorder.Record("SyncDisposed");
-            }
-
-            public sealed class AsyncDisposableService(TestEventRecorder recorder) : IAsyncDisposable
-            {
-                public ValueTask DisposeAsync()
-                {
-                    recorder.Record("AsyncDisposed");
-                    return ValueTask.CompletedTask;
-                }
-            }
-
-            public sealed class Startup
-            {
-                public void ConfigureServices(IServiceCollection services)
-                {
-                    services.AddSingleton<SyncDisposableService>();
-                    services.AddSingleton<AsyncDisposableService>();
-                }
-            }
-            """;
-
         TestEventRecorder recorder = new();
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin compiled = workspace.CompilePlugin(disposablePluginSource);
+        CompiledPlugin compiled = workspace.CompilePlugin(DisposableServicesPluginSource);
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
         using ServiceProvider provider = CreateHostProvider(
             services => services.AddSingleton(recorder),
@@ -479,6 +479,88 @@ public sealed class PluginLoaderTests
         await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
 
         Assert.AreEqual(1, customDiscoverer.DiscoverCalls);
+    }
+
+    [TestMethod]
+    public async Task DisposeAsync_ServiceProvider_TearsDownRemainingPluginsOnceAndRejectsSubsequentOperations()
+    {
+        TestEventRecorder recorder = new();
+        ConcurrentQueue<String> lifecycleLog = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(DisposableServicesPluginSource, assemblyName: "DisposeAsyncPlugin");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        ServiceProvider provider = CreateHostProvider(
+            services => services.AddSingleton(recorder),
+            options => options.ForwardHostService<TestEventRecorder>());
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        // Also resolve via the non-generic forwarding registration so DI tracks both descriptors for disposal
+        IPluginLoader nonGenericLoader = provider.GetServices<IPluginLoader>().Single();
+        Assert.AreSame(loader, nonGenericLoader);
+
+        using IDisposable subscription = loader.Subscribe(new RecordingLifecycleHandler<ITestPlugin>("H", lifecycleLog));
+
+        IFileInfo fileInfo = fileProvider.GetFileInfo(compiled.RelativePath);
+        String id = await loader.LoadAsync(fileInfo);
+
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+        Type syncType = context.Context.Assemblies.SelectMany(a => a.GetExportedTypes()).Single(t => t.Name == "SyncDisposableService");
+        Type asyncType = context.Context.Assemblies.SelectMany(a => a.GetExportedTypes()).Single(t => t.Name == "AsyncDisposableService");
+        _ = context.Provider.GetRequiredService(syncType);
+        _ = context.Provider.GetRequiredService(asyncType);
+
+        await provider.DisposeAsync();
+        await ((IAsyncDisposable)loader).DisposeAsync(); // idempotent
+
+        Assert.AreEqual(0, loader.Plugins.Count);
+        Assert.AreEqual(1, lifecycleLog.Count(e => e == "H:Unloading:DisposeAsyncPlugin.dll"));
+        Assert.AreEqual(1, recorder.Events.Count(e => e == "SyncDisposed"));
+        Assert.AreEqual(1, recorder.Events.Count(e => e == "AsyncDisposed"));
+
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => loader.LoadAsync(fileInfo));
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => loader.UnloadAsync(id));
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => loader.ScanAsync(fileProvider));
+    }
+
+    [TestMethod]
+    public async Task Dispose_SyncServiceProvider_TearsDownRemainingPluginsOnceAndRejectsSubsequentOperations()
+    {
+        TestEventRecorder recorder = new();
+        ConcurrentQueue<String> lifecycleLog = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(DisposableServicesPluginSource, assemblyName: "DisposeSyncPlugin");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        ServiceProvider provider = CreateHostProvider(
+            services => services.AddSingleton(recorder),
+            options => options.ForwardHostService<TestEventRecorder>());
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        _ = provider.GetServices<IPluginLoader>().ToList();
+
+        using IDisposable subscription = loader.Subscribe(new RecordingLifecycleHandler<ITestPlugin>("H", lifecycleLog));
+
+        IFileInfo fileInfo = fileProvider.GetFileInfo(compiled.RelativePath);
+        String id = await loader.LoadAsync(fileInfo);
+
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+        Type syncType = context.Context.Assemblies.SelectMany(a => a.GetExportedTypes()).Single(t => t.Name == "SyncDisposableService");
+        Type asyncType = context.Context.Assemblies.SelectMany(a => a.GetExportedTypes()).Single(t => t.Name == "AsyncDisposableService");
+        _ = context.Provider.GetRequiredService(syncType);
+        _ = context.Provider.GetRequiredService(asyncType);
+
+        provider.Dispose();
+        ((IDisposable)loader).Dispose(); // idempotent
+
+        Assert.AreEqual(0, loader.Plugins.Count);
+        Assert.AreEqual(1, lifecycleLog.Count(e => e == "H:Unloading:DisposeSyncPlugin.dll"));
+        Assert.AreEqual(1, recorder.Events.Count(e => e == "SyncDisposed"));
+        Assert.AreEqual(1, recorder.Events.Count(e => e == "AsyncDisposed"));
+
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => loader.LoadAsync(fileInfo));
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => loader.UnloadAsync(id));
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => loader.ScanAsync(fileProvider));
     }
 
     private sealed class NonPhysicalFileInfo(String name) : IFileInfo

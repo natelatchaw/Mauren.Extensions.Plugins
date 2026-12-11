@@ -6,6 +6,7 @@
     <File Path="Directory.Build.props" />
     <File Path="global.json" />
     <File Path="README.md" />
+    <File Path="ROADMAP.md" />
   </Folder>
   <Project Path="src/Mauren.Extensions.Plugins.Abstractions/Mauren.Extensions.Plugins.Abstractions.csproj" />
   <Project Path="src/Mauren.Extensions.Plugins.Endpoints/Mauren.Extensions.Plugins.Endpoints.csproj" />

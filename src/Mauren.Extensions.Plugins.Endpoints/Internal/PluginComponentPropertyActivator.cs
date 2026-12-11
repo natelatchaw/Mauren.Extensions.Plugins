@@ -11,9 +11,9 @@ namespace Mauren.Extensions.Plugins.Endpoints.Internal;
 
 /// <summary>
 /// An <see cref="IComponentPropertyActivator"/> that resolves <see cref="InjectAttribute"/>-annotated
-/// Razor component properties against the active <see cref="PluginRequestServicesContext.Current"/>
-/// composite service provider when rendering a plugin endpoint, falling back to the renderer's
-/// default <see cref="IServiceProvider"/> otherwise.
+/// Razor component properties against a composite host/plugin <see cref="IServiceProvider"/> across
+/// SSR plugin endpoints, Interactive Server circuits, and host-rendered plugin child components,
+/// falling back to the renderer's default <see cref="IServiceProvider"/> otherwise.
 /// </summary>
 internal sealed class PluginComponentPropertyActivator : IComponentPropertyActivator
 {
@@ -22,6 +22,11 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
     /// </summary>
     private const BindingFlags PropertyBindingFlags =
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+
+    /// <summary>
+    /// The shared registry used to map plugin component assemblies to their owning plugin service providers.
+    /// </summary>
+    private readonly PluginComponentRegistry _registry;
 
     /// <summary>
     /// An optional host-registered <see cref="IComponentPropertyActivator"/> decorated by this instance.
@@ -38,11 +43,18 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
     /// Initializes a new instance of the <see cref="PluginComponentPropertyActivator"/> class.
     /// </summary>
     ///
+    /// <param name="registry">
+    /// The shared <see cref="PluginComponentRegistry"/> used to locate plugin service providers by assembly.
+    /// </param>
+    ///
     /// <param name="inner">
     /// An optional existing <see cref="IComponentPropertyActivator"/> to decorate.
     /// </param>
-    public PluginComponentPropertyActivator(IComponentPropertyActivator? inner = null)
+    public PluginComponentPropertyActivator(PluginComponentRegistry registry, IComponentPropertyActivator? inner = null)
     {
+        ArgumentNullException.ThrowIfNull(registry);
+
+        _registry = registry;
         _inner = inner;
     }
 
@@ -63,21 +75,28 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
             return;
         }
 
-        ServiceDescriptor? existing = services.LastOrDefault(
-            (ServiceDescriptor d) => d.ServiceType == typeof(IComponentPropertyActivator));
-
+        ServiceDescriptor? existing = services
+            .LastOrDefault(serviceDescriptor => serviceDescriptor.ServiceType == typeof(IComponentPropertyActivator));
         if (existing is null)
         {
-            services.AddSingleton<IComponentPropertyActivator>(new PluginComponentPropertyActivator());
+            services.AddSingleton<IComponentPropertyActivator>(serviceProvider =>
+            {
+                PluginComponentRegistry registry = serviceProvider.GetRequiredService<PluginComponentRegistry>();
+                return new PluginComponentPropertyActivator(registry);
+            });
             return;
         }
 
         services.Remove(existing);
 
-        services.Add(new ServiceDescriptor(
-            typeof(IComponentPropertyActivator),
-            (IServiceProvider sp) => new PluginComponentPropertyActivator(ResolveExisting(sp, existing)),
-            existing.Lifetime));
+        ServiceDescriptor serviceDescriptor = new ServiceDescriptor(typeof(IComponentPropertyActivator),
+            serviceProvider =>
+            {
+                PluginComponentRegistry registry = serviceProvider.GetRequiredService<PluginComponentRegistry>();
+                IComponentPropertyActivator propertyActivator = ResolveExisting(serviceProvider, existing);
+                return new PluginComponentPropertyActivator(registry, propertyActivator);
+            }, existing.Lifetime);
+        services.Add(serviceDescriptor);
     }
 
     /// <inheritdoc/>
@@ -89,17 +108,60 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
         if (_inner is not null)
         {
             Action<IServiceProvider, IComponent> innerActivator = _inner.GetActivator(componentType);
-            return (IServiceProvider serviceProvider, IComponent component) =>
+            return (serviceProvider, component) =>
             {
-                innerActivator(PluginRequestServicesContext.Current ?? serviceProvider, component);
+                IServiceProvider effectiveServiceProvider = ResolveEffectiveServiceProvider(serviceProvider, componentType);
+                innerActivator.Invoke(effectiveServiceProvider, component);
             };
         }
 
         Action<IServiceProvider, IComponent> defaultActivator = _activators.GetValue(componentType, CreateDefaultActivator);
-        return (IServiceProvider serviceProvider, IComponent component) =>
+        return (serviceProvider, component) =>
         {
-            defaultActivator(PluginRequestServicesContext.Current ?? serviceProvider, component);
+            IServiceProvider effectiveServiceProvider = ResolveEffectiveServiceProvider(serviceProvider, componentType);
+            defaultActivator.Invoke(effectiveServiceProvider, component);
         };
+    }
+
+    /// <summary>
+    /// Resolves the effective <see cref="IServiceProvider"/> to use when injecting properties on
+    /// <paramref name="componentType"/> across SSR plugin endpoints, Interactive Server circuits,
+    /// and host-rendered plugin child components.
+    /// </summary>
+    ///
+    /// <param name="hostServiceProvider">
+    /// The host <see cref="IServiceProvider"/> supplied by the Blazor renderer for the current request or circuit.
+    /// </param>
+    ///
+    /// <param name="componentType">
+    /// The Razor component <see cref="Type"/> being activated.
+    /// </param>
+    ///
+    /// <returns>
+    /// The <see cref="IServiceProvider"/> to use for property injection.
+    /// </returns>
+    private IServiceProvider ResolveEffectiveServiceProvider(IServiceProvider hostServiceProvider, Type componentType)
+    {
+        PluginRequestServicesScope? ambientScope = PluginRequestServicesContext.Current;
+
+        if (_registry.TryGetPluginProvider(componentType.Assembly, out IServiceProvider? pluginRootProvider))
+        {
+            // Already inside an SSR request for this exact plugin
+            if (ambientScope is not null && ReferenceEquals(ambientScope.PluginRootProvider, pluginRootProvider))
+            {
+                return ambientScope.CompositeServices;
+            }
+
+            // Interactive Server circuit, host page rendering a plugin child component,
+            // or cross-plugin child component: bind plugin scope to the active host scope
+            PluginComponentScopeCache? scopeCache = hostServiceProvider.GetService<PluginComponentScopeCache>();
+            if (scopeCache is not null)
+            {
+                return scopeCache.GetOrCreateCompositeProvider(pluginRootProvider);
+            }
+        }
+
+        return ambientScope?.CompositeServices ?? hostServiceProvider;
     }
 
     /// <summary>

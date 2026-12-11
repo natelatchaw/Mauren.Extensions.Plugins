@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 
+// ReSharper disable once CheckNamespace - Dependency Injection extensions
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
@@ -45,6 +46,11 @@ public static class PluginEndpointServiceCollectionExtensions
         // Enable composite host/plugin service resolution for @inject properties in plugin Razor components
         if (options.HasRazorComponents)
         {
+            services.TryAddSingleton<PluginComponentRegistry>();
+            services.TryAddSingleton<IPluginComponentAssemblies>(serviceProvider =>
+                serviceProvider.GetRequiredService<PluginComponentRegistry>());
+            services.TryAddScoped<PluginComponentScopeCache>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IPluginComponentSource, PluginComponentSource<TContract>>());
             PluginComponentPropertyActivator.Register(services);
         }
 

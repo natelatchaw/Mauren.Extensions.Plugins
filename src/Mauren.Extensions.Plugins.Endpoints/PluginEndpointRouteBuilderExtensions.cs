@@ -1,7 +1,9 @@
-﻿using Mauren.Extensions.Plugins.Endpoints;
+﻿using System;
+using Mauren.Extensions.Plugins.Endpoints;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
+// ReSharper disable once CheckNamespace - IEndpointConventionBuilder extensions
 namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>
@@ -23,14 +25,18 @@ public static class PluginEndpointRouteBuilderExtensions
     /// </param>
     ///
     /// <returns>
-    /// The <see cref="IEndpointRouteBuilder"/> for chaining.
+    /// A <see cref="PluginEndpointConventionBuilder"/> that can be used to further customize
+    /// the plugin endpoints.
     /// </returns>
-    public static IEndpointRouteBuilder MapPluginEndpoints<TContract>(this IEndpointRouteBuilder endpoints)
+    public static PluginEndpointConventionBuilder MapPluginEndpoints<TContract>(this IEndpointRouteBuilder endpoints)
     {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        
         PluginEndpointDataSource<TContract> dataSource = endpoints.ServiceProvider
             .GetRequiredService<PluginEndpointDataSource<TContract>>();
 
         endpoints.DataSources.Add(dataSource);
-        return endpoints;
+
+        return new PluginEndpointConventionBuilder(dataSource.AddConvention, dataSource.AddFinallyConvention);
     }
 }

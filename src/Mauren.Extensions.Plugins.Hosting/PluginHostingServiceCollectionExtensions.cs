@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Hosting;
 using System;
 
+// ReSharper disable once CheckNamespace - Dependency Injection extensions
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
