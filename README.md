@@ -4,10 +4,10 @@
 
 ## Key Features
 
-- **Context Isolation:** Safely load, reload, and unload plugin assemblies at runtime using collectible `AssemblyLoadContext` instances with dependency resolution for managed and native libraries.
+- **Context Isolation & Pluggable Loading Strategies:** Safely load, reload, and unload plugin assemblies at runtime using collectible `AssemblyLoadContext` instances with dependency resolution for managed and native libraries. Choose between direct-from-disk, in-memory stream loading, shadow-copying (for immediate disk unlocking on Windows), or custom `IPluginLoadContextFactory` implementations.
 - **Child Dependency Injection:** Build isolated `IServiceProvider` containers for each plugin while selectively forwarding host-level services and sharing host singletons without transferring disposal ownership.
 - **Generic Host Integration:** Automatically discover, start, and gracefully stop plugin-provided `IHostedService` background workers as plugins load, unload, or when the host shuts down.
-- **Dynamic ASP.NET Core Endpoints & Razor Components:** Automatically add and remove Minimal API endpoints and routable Blazor Razor components as plugins load and unload, using composite host/plugin per-request service scoping.
+- **Dynamic ASP.NET Core Endpoints & Razor Components:** Automatically add and remove Minimal API endpoints and routable Blazor Razor components as plugins load and unload—supporting standard ASP.NET Core conventions (`RequireAuthorization`, `MapGroup`, etc.), `<Router AdditionalAssemblies>` integration, and composite host/plugin DI scoping across SSR, Interactive Server circuits, and child components.
 - **Contract-First Design:** Decoupled abstraction packages allow host applications, plugins, and integration libraries to depend only on contracts rather than the loader implementation.
 
 ## Requirements
@@ -19,9 +19,9 @@
 | Package | Description |
 | --- | --- |
 | [Mauren.Extensions.Plugins.Abstractions](src/Mauren.Extensions.Plugins.Abstractions/README.md) | Core contracts, plugin context, and async lifecycle interfaces. |
-| [Mauren.Extensions.Plugins](src/Mauren.Extensions.Plugins/README.md) | Default plugin loader, isolated `AssemblyLoadContext` factory, type discoverer, and child DI container engine. |
+| [Mauren.Extensions.Plugins](src/Mauren.Extensions.Plugins/README.md) | Default plugin loader, pluggable `AssemblyLoadContext` factories (direct, in-memory, shadow-copy), type discoverer, and child DI container engine. |
 | [Mauren.Extensions.Plugins.Hosting](src/Mauren.Extensions.Plugins.Hosting/README.md) | Generic Host integration for orchestrating plugin `IHostedService` instances. |
-| [Mauren.Extensions.Plugins.Endpoints](src/Mauren.Extensions.Plugins.Endpoints/README.md) | ASP.NET Core integration for dynamic plugin HTTP endpoints and routable Razor components. |
+| [Mauren.Extensions.Plugins.Endpoints](src/Mauren.Extensions.Plugins.Endpoints/README.md) | ASP.NET Core integration for dynamic plugin HTTP endpoints, conventions, and Blazor Razor components. |
 
 ## Quick Start
 

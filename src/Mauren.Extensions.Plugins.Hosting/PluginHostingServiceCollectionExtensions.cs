@@ -16,7 +16,7 @@ public static class PluginHostingServiceCollectionExtensions
     /// </summary>
     ///
     /// <typeparam name="TContract">
-    /// The plugin contract <see langword="interface"/> or <see langword="base"/> <see langword="class"/> type.
+    /// The plugin contract <see langword="interface"/> or base <see langword="class"/> type.
     /// </typeparam>
     ///
     /// <param name="services">

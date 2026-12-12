@@ -138,7 +138,7 @@ public sealed class PluginContainerTests
         ServiceCollection services = new();
         services.AddPluginLoader<ITestPlugin>(configuration, options =>
         {
-            options.HostServiceDescriptors = [ServiceDescriptor.Singleton(explicitService)];
+            options.UseHostServiceDescriptors(ServiceDescriptor.Singleton(explicitService));
         });
 
         using ServiceProvider hostProvider = services.BuildServiceProvider();

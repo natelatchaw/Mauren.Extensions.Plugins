@@ -1,8 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <PackageDescription>ASP.NET Core integration for dynamically registering and removing HTTP endpoints exposed by loaded plugins.</PackageDescription>
-    <PackageTags>$(PackageTags);aspnetcore;endpoints;minimal-apis</PackageTags>
+    <PackageDescription>ASP.NET Core integration for dynamically registering and removing HTTP endpoints and Blazor Razor components exposed by loaded plugins.</PackageDescription>
+    <PackageTags>$(PackageTags);aspnetcore;endpoints;minimal-apis;blazor;razor-components</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>

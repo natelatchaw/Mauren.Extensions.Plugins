@@ -35,6 +35,12 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     private readonly IPluginLoadContextFactory _pluginLoadContextFactory;
 
     /// <summary>
+    /// Indicates whether <see cref="_pluginLoadContextFactory"/> is owned by this loader
+    /// and should be disposed during <see cref="IAsyncDisposable.DisposeAsync"/>.
+    /// </summary>
+    private readonly Boolean _ownsLoadContextFactory;
+
+    /// <summary>
     /// The service responsible for discovering <see langword="type"/>s matching
     /// <typeparamref name="TContract"/> within loaded assemblies.
     /// </summary>
@@ -180,6 +186,11 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     /// <param name="serviceDescriptors">
     /// The collection of host service descriptors to propagate.
     /// </param>
+    ///
+    /// <param name="ownsLoadContextFactory">
+    /// <see langword="true"/> if this loader owns <paramref name="pluginLoadContextFactory"/>
+    /// and should dispose it on shutdown; otherwise, <see langword="false"/>.
+    /// </param>
     public PluginLoader(
         ILogger<PluginLoader<TContract>> logger,
         IPluginLoadContextFactory pluginLoadContextFactory,
@@ -187,10 +198,12 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         IPluginContainerFactory pluginContainerFactory,
         IServiceRegistrationStrategy serviceRegistrationStrategy,
         IServiceProvider serviceProvider,
-        IEnumerable<ServiceDescriptor> serviceDescriptors)
+        IEnumerable<ServiceDescriptor> serviceDescriptors,
+        Boolean ownsLoadContextFactory = false)
     {
         _logger = logger;
         _pluginLoadContextFactory = pluginLoadContextFactory;
+        _ownsLoadContextFactory = ownsLoadContextFactory;
         _pluginTypeDiscoverer = pluginTypeDiscoverer;
         _pluginContainerFactory = pluginContainerFactory;
         _serviceRegistrationStrategy = serviceRegistrationStrategy;
@@ -488,7 +501,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     }
 
     /// <summary>
-    /// Loads an <see cref="Assembly"/> from disk, discovers matching plugin
+    /// Loads an <see cref="Assembly"/> via <see cref="_pluginLoadContextFactory"/>, discovers matching plugin
     /// <see langword="type"/>s, and constructs an isolated
     /// <see cref="IPluginContext{TContract}"/>.
     /// </summary>
@@ -580,6 +593,19 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
                 if (_registry.TryRemove(id, out IPluginContext<TContract>? pluginContext))
                 {
                     await TearDownAsync(pluginContext, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+
+            if (_ownsLoadContextFactory)
+            {
+                switch (_pluginLoadContextFactory)
+                {
+                    case IAsyncDisposable asyncDisposable:
+                        await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                        break;
+                    case IDisposable disposable:
+                        disposable.Dispose();
+                        break;
                 }
             }
 

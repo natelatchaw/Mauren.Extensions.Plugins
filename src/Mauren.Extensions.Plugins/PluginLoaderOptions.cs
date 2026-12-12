@@ -33,7 +33,19 @@ public sealed class PluginLoaderOptions
     /// Gets or sets an optional collection of explicit <see cref="ServiceDescriptor"/> instances
     /// to copy or propagate into loaded plugin child containers.
     /// </summary>
-    public IEnumerable<ServiceDescriptor>? HostServiceDescriptors { get; set; }
+    internal IEnumerable<ServiceDescriptor>? HostServiceDescriptors { get; private set; }
+
+    /// <summary>
+    /// Gets or sets a contract-specific <see cref="IPluginLoadContextFactory"/> overriding
+    /// the default factory registered in dependency injection.
+    /// </summary>
+    internal IPluginLoadContextFactory? LoadContextFactory { get; private set; }
+
+    /// <summary>
+    /// Indicates whether <see cref="LoadContextFactory"/> was constructed by this options instance
+    /// and should be disposed when the owning <see cref="PluginLoader{TContract}"/> is disposed.
+    /// </summary>
+    internal Boolean OwnsLoadContextFactory { get; private set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PluginLoaderOptions"/> class.
@@ -70,6 +82,91 @@ public sealed class PluginLoaderOptions
         ArgumentNullException.ThrowIfNull(serviceType);
 
         ForwardedHostServiceTypes.Add(serviceType);
+        return this;
+    }
+
+    /// <summary>
+    /// Sets explicit <see cref="ServiceDescriptor"/> instances to copy or propagate into
+    /// loaded plugin child containers.
+    /// </summary>
+    ///
+    /// <param name="descriptors">
+    /// The explicit service descriptors to propagate.
+    /// </param>
+    ///
+    /// <returns>
+    /// This <see cref="PluginLoaderOptions"/> instance for chaining.
+    /// </returns>
+    public PluginLoaderOptions UseHostServiceDescriptors(params IEnumerable<ServiceDescriptor> descriptors)
+    {
+        ArgumentNullException.ThrowIfNull(descriptors);
+
+        HostServiceDescriptors = descriptors;
+        return this;
+    }
+
+    /// <summary>
+    /// Configures a contract-specific <see cref="IPluginLoadContextFactory"/> overriding the
+    /// default factory registered in dependency injection. The caller retains lifetime ownership
+    /// of <paramref name="factory"/>.
+    /// </summary>
+    ///
+    /// <param name="factory">
+    /// The <see cref="IPluginLoadContextFactory"/> to use for this plugin contract.
+    /// </param>
+    ///
+    /// <returns>
+    /// This <see cref="PluginLoaderOptions"/> instance for chaining.
+    /// </returns>
+    public PluginLoaderOptions UseLoadContextFactory(IPluginLoadContextFactory factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+
+        LoadContextFactory = factory;
+        OwnsLoadContextFactory = false;
+        return this;
+    }
+
+    /// <summary>
+    /// Configures this plugin contract to load managed assemblies (and optional PDB symbols)
+    /// into memory via <see cref="InMemoryPluginLoadContextFactory"/> so managed files on disk
+    /// are never locked.
+    /// </summary>
+    ///
+    /// <param name="loadSymbols">
+    /// <see langword="true"/> to load sibling <c>.pdb</c> symbol files when present;
+    /// otherwise, <see langword="false"/>. Defaults to <see langword="true"/>.
+    /// </param>
+    ///
+    /// <returns>
+    /// This <see cref="PluginLoaderOptions"/> instance for chaining.
+    /// </returns>
+    public PluginLoaderOptions UseInMemoryLoading(Boolean loadSymbols = true)
+    {
+        LoadContextFactory = new InMemoryPluginLoadContextFactory(loadSymbols);
+        OwnsLoadContextFactory = true;
+        return this;
+    }
+
+    /// <summary>
+    /// Configures this plugin contract to copy plugin directories into isolated shadow-copy
+    /// folders via <see cref="ShadowCopyPluginLoadContextFactory"/> before loading, leaving
+    /// original managed and native files unlocked on disk.
+    /// </summary>
+    ///
+    /// <param name="configure">
+    /// An optional callback to configure <see cref="ShadowCopyOptions"/>.
+    /// </param>
+    ///
+    /// <returns>
+    /// This <see cref="PluginLoaderOptions"/> instance for chaining.
+    /// </returns>
+    public PluginLoaderOptions UseShadowCopying(Action<ShadowCopyOptions>? configure = null)
+    {
+        ShadowCopyOptions shadowCopyOptions = new();
+        configure?.Invoke(shadowCopyOptions);
+        LoadContextFactory = new ShadowCopyPluginLoadContextFactory(shadowCopyOptions);
+        OwnsLoadContextFactory = true;
         return this;
     }
 }

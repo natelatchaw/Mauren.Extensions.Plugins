@@ -1,0 +1,388 @@
+﻿using Mauren.Extensions.Plugins.Test.Infrastructure;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+
+namespace Mauren.Extensions.Plugins.Test;
+
+[TestClass]
+public sealed class PluginLoadContextStrategyTests
+{
+    private const String SimplePluginSource = """
+        using Mauren.Extensions.Plugins.Test.Infrastructure;
+
+        public sealed class SimplePlugin : ITestPlugin
+        {
+            public string Name => "Simple";
+        }
+        """;
+
+    private const String SecondaryPluginSource = """
+        using Mauren.Extensions.Plugins.Test.Infrastructure;
+
+        public sealed class SecondaryPlugin : ISecondaryTestPlugin
+        {
+            public string Tag => "Secondary";
+        }
+        """;
+
+    private const String SiblingLibrarySource = """
+        public static class SiblingHelper
+        {
+            public static string GetGreeting() => "HelloFromSibling";
+        }
+        """;
+
+    private const String PluginUsingSiblingSource = """
+        using Mauren.Extensions.Plugins.Test.Infrastructure;
+
+        public sealed class SiblingDependentPlugin : ITestPlugin
+        {
+            public string Name => SiblingHelper.GetGreeting();
+        }
+        """;
+
+    [TestMethod]
+    public async Task InMemoryLoading_WithPdbAndSiblingDependency_LoadsExecutesAndAllowsImmediateFolderDeletion()
+    {
+        using TestPluginWorkspace workspace = new();
+        const String pluginSubdir = "InMemoryWithDep";
+
+        // Compile sibling dependency + PDB first, then entry plugin + PDB referencing the sibling
+        CompiledPlugin sibling = workspace.CompilePlugin(
+            SiblingLibrarySource,
+            subdirectory: pluginSubdir,
+            assemblyName: "InMemorySiblingDep",
+            emitPdb: true);
+
+        CompiledPlugin entry = workspace.CompilePlugin(
+            PluginUsingSiblingSource,
+            subdirectory: pluginSubdir,
+            assemblyName: "InMemoryEntryPlugin",
+            extraReferencePaths: [sibling.DllPath],
+            emitPdb: true);
+
+        String pluginDirectory = Path.GetDirectoryName(entry.DllPath)!;
+        Assert.IsTrue(File.Exists(Path.ChangeExtension(entry.DllPath, ".pdb")));
+        Assert.IsTrue(File.Exists(Path.ChangeExtension(sibling.DllPath, ".pdb")));
+
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>(configuration, options => options.UseInMemoryLoading(loadSymbols: true));
+
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        String id = await loader.LoadAsync(fileProvider.GetFileInfo(entry.RelativePath));
+
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+        Type pluginType = context.Types.Single();
+        ITestPlugin instance = (ITestPlugin)context.Provider.GetRequiredService(pluginType);
+
+        Assert.AreEqual("HelloFromSibling", instance.Name);
+        Assert.AreEqual(String.Empty, pluginType.Assembly.Location, "In-memory loaded assemblies should not have a disk location.");
+
+        // Original plugin folder (both entry + sibling DLLs and PDBs) must be deletable immediately, even while loaded
+        Directory.Delete(pluginDirectory, recursive: true);
+        Assert.IsFalse(Directory.Exists(pluginDirectory));
+
+        await loader.UnloadAsync(id);
+        Assert.AreEqual(0, loader.Plugins.Count);
+    }
+
+    [TestMethod]
+    public async Task InMemoryLoading_VirtualNonPhysicalFileInfo_LoadsFromStream()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource, assemblyName: "VirtualStreamPlugin");
+        Byte[] dllBytes = await File.ReadAllBytesAsync(compiled.DllPath);
+
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.UseInMemoryPluginLoading();
+        services.AddPluginLoader<ITestPlugin>(configuration);
+
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        IFileInfo virtualFile = new InMemoryFileInfo("VirtualStreamPlugin.dll", dllBytes);
+        String id = await loader.LoadAsync(virtualFile);
+
+        Assert.AreEqual("VirtualStreamPlugin.dll", id);
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+        ITestPlugin instance = (ITestPlugin)context.Provider.GetRequiredService(context.Types.Single());
+        Assert.AreEqual("Simple", instance.Name);
+    }
+
+    [TestMethod]
+    public async Task ShadowCopyLoading_WithSiblingDependencySubdirectoryAndReadOnlyFile_AllowsImmediateFolderDeletionAndCleansUpOnDispose()
+    {
+        using TestPluginWorkspace workspace = new();
+        String shadowRoot = Path.Combine(Path.GetTempPath(), "MaurenShadowTests", Guid.NewGuid().ToString("N"));
+        const String pluginSubdir = "ShadowWithDep";
+
+        try
+        {
+            CompiledPlugin sibling = workspace.CompilePlugin(
+                SiblingLibrarySource,
+                subdirectory: pluginSubdir,
+                assemblyName: "ShadowSiblingDep");
+
+            CompiledPlugin entry = workspace.CompilePlugin(
+                PluginUsingSiblingSource,
+                subdirectory: pluginSubdir,
+                assemblyName: "ShadowEntryPlugin",
+                extraReferencePaths: [sibling.DllPath]);
+
+            String pluginDirectory = Path.GetDirectoryName(entry.DllPath)!;
+            String nestedDir = Path.Combine(pluginDirectory, "runtimes", "win-x64", "native");
+            Directory.CreateDirectory(nestedDir);
+            String nestedAsset = Path.Combine(nestedDir, "marker.txt");
+            await File.WriteAllTextAsync(nestedAsset, "native-marker");
+
+            // Mark a file read-only to verify shadow copy strips ReadOnly so shadow cleanup succeeds
+            File.SetAttributes(nestedAsset, File.GetAttributes(nestedAsset) | FileAttributes.ReadOnly);
+
+            IConfiguration configuration = new ConfigurationBuilder().Build();
+            ServiceCollection services = new();
+            services.AddPluginLoader<ITestPlugin>(configuration, options =>
+            {
+                options.UseShadowCopying(shadow => shadow.BaseDirectory = shadowRoot);
+            });
+
+            ServiceProvider provider = services.BuildServiceProvider();
+            using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+            IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            String id = await loader.LoadAsync(fileProvider.GetFileInfo(entry.RelativePath));
+
+            // Plugin ID remains the canonical original path
+            Assert.AreEqual(Path.GetFullPath(entry.DllPath), id);
+
+            String shadowEntryLocation = ExecuteAndGetLocation(loader);
+            String shadowPluginDir = Path.GetDirectoryName(shadowEntryLocation)!;
+
+            Assert.IsTrue(
+                shadowEntryLocation.StartsWith(Path.GetFullPath(shadowRoot), StringComparison.OrdinalIgnoreCase),
+                $"Expected shadow-copied assembly location under '{shadowRoot}', got '{shadowEntryLocation}'.");
+            Assert.IsTrue(File.Exists(Path.Combine(shadowPluginDir, "runtimes", "win-x64", "native", "marker.txt")));
+
+            // Clear read-only on original marker and delete original plugin folder immediately while still loaded
+            File.SetAttributes(nestedAsset, FileAttributes.Normal);
+            Directory.Delete(pluginDirectory, recursive: true);
+            Assert.IsFalse(Directory.Exists(pluginDirectory));
+
+            await loader.UnloadAsync(id);
+
+            // Encourage GC so the collectible shadow ALC releases its mapped DLLs before session disposal
+            for (Int32 i = 0; i < 10; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            await provider.DisposeAsync();
+
+            Assert.IsFalse(Directory.Exists(shadowPluginDir), "Expected shadow-copied plugin directory to be cleaned up.");
+            Assert.AreEqual(0, Directory.Exists(shadowRoot) ? Directory.GetDirectories(shadowRoot).Length : 0,
+                "Expected per-session shadow directory to be removed on factory disposal.");
+        }
+        finally
+        {
+            if (Directory.Exists(shadowRoot))
+            {
+                try { Directory.Delete(shadowRoot, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task ShadowCopyLoading_BaseDirectoryInsidePluginFolder_DoesNotRecurseInfinitely()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin entry = workspace.CompilePlugin(SimplePluginSource, subdirectory: "NestedShadowPlugin", assemblyName: "NestedShadow");
+        String pluginDirectory = Path.GetDirectoryName(entry.DllPath)!;
+        String nestedShadowRoot = Path.Combine(pluginDirectory, ".shadow");
+
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>(configuration, options =>
+        {
+            options.UseShadowCopying(shadow => shadow.BaseDirectory = nestedShadowRoot);
+        });
+
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        String id = await loader.LoadAsync(fileProvider.GetFileInfo(entry.RelativePath));
+
+        Assert.AreEqual(1, loader.Plugins.Count);
+        await loader.UnloadAsync(id);
+    }
+
+    [TestMethod]
+    public async Task GlobalAndPerContractStrategies_CanBeCombinedAcrossContractsRegardlessOfRegistrationOrder()
+    {
+        using TestPluginWorkspace workspace = new();
+        String shadowRoot = Path.Combine(Path.GetTempPath(), "MaurenGlobalShadowTests", Guid.NewGuid().ToString("N"));
+
+        try
+        {
+            CompiledPlugin primary = workspace.CompilePlugin(SimplePluginSource, subdirectory: "Primary", assemblyName: "GlobalShadowPrimary");
+            CompiledPlugin secondary = workspace.CompilePlugin(SecondaryPluginSource, subdirectory: "Secondary", assemblyName: "PerContractInMemSecondary");
+
+            IConfiguration configuration = new ConfigurationBuilder().Build();
+            ServiceCollection services = new();
+
+            // Register AddPluginLoader FIRST, then override the global default via UseShadowCopyPluginLoading
+            services.AddPluginLoader<ITestPlugin>(configuration);
+            services.UseShadowCopyPluginLoading(shadow => shadow.BaseDirectory = shadowRoot);
+
+            // Override only ISecondaryTestPlugin to use in-memory loading
+            services.AddPluginLoader<ISecondaryTestPlugin>(configuration, options => options.UseInMemoryLoading());
+
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+            IPluginLoader<ITestPlugin> primaryLoader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            IPluginLoader<ISecondaryTestPlugin> secondaryLoader = provider.GetRequiredService<IPluginLoader<ISecondaryTestPlugin>>();
+
+            await primaryLoader.LoadAsync(fileProvider.GetFileInfo(primary.RelativePath));
+            await secondaryLoader.LoadAsync(fileProvider.GetFileInfo(secondary.RelativePath));
+
+            Assembly primaryAssembly = primaryLoader.Plugins.Single().Types.Single().Assembly;
+            Assembly secondaryAssembly = secondaryLoader.Plugins.Single().Types.Single().Assembly;
+
+            Assert.IsTrue(
+                primaryAssembly.Location.StartsWith(Path.GetFullPath(shadowRoot), StringComparison.OrdinalIgnoreCase),
+                $"Expected primary contract to use global shadow-copy strategy under '{shadowRoot}', got '{primaryAssembly.Location}'.");
+            Assert.AreEqual(String.Empty, secondaryAssembly.Location,
+                "Expected secondary contract to use per-contract in-memory override.");
+        }
+        finally
+        {
+            if (Directory.Exists(shadowRoot))
+            {
+                try { Directory.Delete(shadowRoot, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task CustomLoadContextFactory_GlobalAndPerContractOwnership_RespectedOnLoadAndDispose()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin primary = workspace.CompilePlugin(SimplePluginSource, subdirectory: "CustomGlobal", assemblyName: "CustomGlobalPlugin");
+        CompiledPlugin secondary = workspace.CompilePlugin(SecondaryPluginSource, subdirectory: "CustomPerContract", assemblyName: "CustomPerContractPlugin");
+
+        TrackingLoadContextFactory callerOwnedFactory = new();
+
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.UsePluginLoadContextFactory<TrackingLoadContextFactory>();
+        services.AddPluginLoader<ITestPlugin>(configuration);
+        services.AddPluginLoader<ISecondaryTestPlugin>(configuration, options =>
+        {
+            options.UseLoadContextFactory(callerOwnedFactory);
+        });
+
+        ServiceProvider provider = services.BuildServiceProvider();
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        TrackingLoadContextFactory globalFactory = (TrackingLoadContextFactory)provider.GetRequiredService<IPluginLoadContextFactory>();
+        IPluginLoader<ITestPlugin> primaryLoader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        IPluginLoader<ISecondaryTestPlugin> secondaryLoader = provider.GetRequiredService<IPluginLoader<ISecondaryTestPlugin>>();
+
+        await primaryLoader.LoadAsync(fileProvider.GetFileInfo(primary.RelativePath));
+        await secondaryLoader.LoadAsync(fileProvider.GetFileInfo(secondary.RelativePath));
+
+        Assert.AreEqual(1, globalFactory.LoadCount);
+        Assert.AreEqual(1, callerOwnedFactory.LoadCount);
+
+        await provider.DisposeAsync();
+
+        Assert.IsTrue(globalFactory.Disposed, "DI-registered factory should be disposed with ServiceProvider.");
+        Assert.IsFalse(callerOwnedFactory.Disposed, "Caller-provided factory passed to UseLoadContextFactory must NOT be disposed by PluginLoader.");
+    }
+
+    [TestMethod]
+    public async Task CollectibleAssemblyLoadContext_InMemoryPlugin_IsGarbageCollectedAfterUnload()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource, assemblyName: "CollectibleInMemoryPlugin");
+
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>(configuration, options => options.UseInMemoryLoading());
+
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        WeakReference alcWeakRef = await LoadExecuteAndUnloadAsync(loader, fileProvider.GetFileInfo(compiled.RelativePath));
+
+        for (Int32 i = 0; i < 10 && alcWeakRef.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.IsFalse(alcWeakRef.IsAlive, "Expected unloaded collectible AssemblyLoadContext to be garbage collected.");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static String ExecuteAndGetLocation(IPluginLoader<ITestPlugin> loader)
+    {
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+        Type pluginType = context.Types.Single();
+        ITestPlugin instance = (ITestPlugin)context.Provider.GetRequiredService(pluginType);
+        Assert.AreEqual("HelloFromSibling", instance.Name);
+        return pluginType.Assembly.Location;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> LoadExecuteAndUnloadAsync(IPluginLoader<ITestPlugin> loader, IFileInfo fileInfo)
+    {
+        String id = await loader.LoadAsync(fileInfo);
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+        WeakReference weakRef = new(context.Context, trackResurrection: true);
+
+        ITestPlugin instance = (ITestPlugin)context.Provider.GetRequiredService(context.Types.Single());
+        Assert.AreEqual("Simple", instance.Name);
+
+        await loader.UnloadAsync(id);
+        return weakRef;
+    }
+
+    private sealed class InMemoryFileInfo(String name, Byte[] bytes) : IFileInfo
+    {
+        public Boolean Exists => true;
+        public Int64 Length => bytes.Length;
+        public String? PhysicalPath => null;
+        public String Name => name;
+        public DateTimeOffset LastModified => DateTimeOffset.UtcNow;
+        public Boolean IsDirectory => false;
+        public Stream CreateReadStream() => new MemoryStream(bytes, writable: false);
+    }
+
+    private sealed class TrackingLoadContextFactory : IPluginLoadContextFactory, IDisposable
+    {
+        private readonly InMemoryPluginLoadContextFactory _inner = new();
+
+        public Int32 LoadCount { get; private set; }
+        public Boolean Disposed { get; private set; }
+
+        public AssemblyLoadContext Load(IFileInfo fileInfo)
+        {
+            LoadCount++;
+            return _inner.Load(fileInfo);
+        }
+
+        public void Dispose() => Disposed = true;
+    }
+}

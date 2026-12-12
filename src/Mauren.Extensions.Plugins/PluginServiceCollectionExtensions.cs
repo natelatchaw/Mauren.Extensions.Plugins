@@ -75,11 +75,6 @@ public static class PluginServiceCollectionExtensions
         // Ensure core infrastructure is registered
         services.AddPluginCore();
 
-        // Construct a plugin loader options instance
-        PluginLoaderOptions options = new();
-        // Apply the caller's action to the plugin loader options instance
-        configureOptions?.Invoke(options);
-
         // Try to add the plugin type discoverer as a singleton service
         services.TryAddSingleton<IPluginTypeDiscoverer<TContract>, PluginTypeDiscoverer<TContract>>();
 
@@ -95,18 +90,25 @@ public static class PluginServiceCollectionExtensions
 
         if (!alreadyRegistered)
         {
+            // Construct a plugin loader options instance and apply the caller's configuration
+            // only when this contract is being registered for the first time
+            PluginLoaderOptions options = new();
+            configureOptions?.Invoke(options);
+
             // Add the contract-specific plugin loader as a singleton service
             services.AddSingleton<IPluginLoader<TContract>>(serviceProvider =>
             {
-                ILogger<PluginLoader<TContract>> logger =
-                    serviceProvider.GetService<ILogger<PluginLoader<TContract>>>() switch
-                    {
-                        { } value => value,
-                        _ => new NullLogger<PluginLoader<TContract>>(),
-                    };
+                ILogger<PluginLoader<TContract>> logger = serviceProvider.GetService<ILogger<PluginLoader<TContract>>>() switch
+                {
+                    { } value => value,
+                    _ => new NullLogger<PluginLoader<TContract>>(),
+                };
 
                 IPluginLoadContextFactory pluginLoadContextFactory =
-                    serviceProvider.GetRequiredService<IPluginLoadContextFactory>();
+                    options.LoadContextFactory ?? serviceProvider.GetRequiredService<IPluginLoadContextFactory>();
+                Boolean ownsLoadContextFactory =
+                    options.LoadContextFactory is not null && options.OwnsLoadContextFactory;
+
                 IPluginContainerFactory pluginContainerFactory =
                     serviceProvider.GetRequiredService<IPluginContainerFactory>();
                 IPluginTypeDiscoverer<TContract> pluginTypeDiscoverer =
@@ -119,13 +121,13 @@ public static class PluginServiceCollectionExtensions
                     BuildHostServiceDescriptors(services, hostProvider, configuration, options);
 
                 // Get the service registration strategy if provided via options (or the default strategy)
-                IServiceRegistrationStrategy serviceRegistrationStrategy = options.ServiceRegistrationStrategy ??
-                                                                           new StartupServiceRegistrationStrategy(
-                                                                               configuration);
+                IServiceRegistrationStrategy serviceRegistrationStrategy =
+                    options.ServiceRegistrationStrategy ?? new StartupServiceRegistrationStrategy(configuration);
 
                 // Construct a plugin loader instance and return it
                 return new PluginLoader<TContract>(logger, pluginLoadContextFactory, pluginTypeDiscoverer,
-                    pluginContainerFactory, serviceRegistrationStrategy, hostProvider, hostServiceDescriptors);
+                    pluginContainerFactory, serviceRegistrationStrategy, hostProvider, hostServiceDescriptors,
+                    ownsLoadContextFactory);
             });
 
             // Also expose this contract's loader through the non-generic IPluginLoader interface
@@ -135,6 +137,96 @@ public static class PluginServiceCollectionExtensions
         }
 
         // Return the service collection for chaining
+        return services;
+    }
+
+    /// <summary>
+    /// Configures <see cref="InMemoryPluginLoadContextFactory"/> as the default
+    /// <see cref="IPluginLoadContextFactory"/> for all plugin loaders in <paramref name="services"/>,
+    /// loading managed assemblies (and optional PDB symbols) via streams so managed files on disk
+    /// are never locked.
+    /// </summary>
+    ///
+    /// <param name="services">
+    /// The <see cref="IServiceCollection"/> to configure.
+    /// </param>
+    ///
+    /// <param name="loadSymbols">
+    /// <see langword="true"/> to load sibling <c>.pdb</c> symbol files when present;
+    /// otherwise, <see langword="false"/>. Defaults to <see langword="true"/>.
+    /// </param>
+    ///
+    /// <returns>
+    /// The <see cref="IServiceCollection"/> for chaining.
+    /// </returns>
+    public static IServiceCollection UseInMemoryPluginLoading(this IServiceCollection services,
+        Boolean loadSymbols = true)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        ServiceDescriptor serviceDescriptor = ServiceDescriptor.Singleton<IPluginLoadContextFactory>(
+            new InMemoryPluginLoadContextFactory(loadSymbols));
+        services.Replace(serviceDescriptor);
+
+        return services;
+    }
+
+    /// <summary>
+    /// Configures <see cref="ShadowCopyPluginLoadContextFactory"/> as the default
+    /// <see cref="IPluginLoadContextFactory"/> for all plugin loaders in <paramref name="services"/>,
+    /// copying plugin directories into isolated shadow-copy folders before loading so original
+    /// managed and native files remain unlocked on disk.
+    /// </summary>
+    ///
+    /// <param name="services">
+    /// The <see cref="IServiceCollection"/> to configure.
+    /// </param>
+    ///
+    /// <param name="configure">
+    /// An optional callback to configure <see cref="ShadowCopyOptions"/>.
+    /// </param>
+    ///
+    /// <returns>
+    /// The <see cref="IServiceCollection"/> for chaining.
+    /// </returns>
+    public static IServiceCollection UseShadowCopyPluginLoading(this IServiceCollection services,
+        Action<ShadowCopyOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        ShadowCopyOptions options = new();
+        configure?.Invoke(options);
+        ServiceDescriptor serviceDescriptor = ServiceDescriptor.Singleton<IPluginLoadContextFactory>(
+            _ => new ShadowCopyPluginLoadContextFactory(options));
+        services.Replace(serviceDescriptor);
+
+        return services;
+    }
+
+    /// <summary>
+    /// Configures a custom <typeparamref name="TFactory"/> as the default
+    /// <see cref="IPluginLoadContextFactory"/> for all plugin loaders in <paramref name="services"/>.
+    /// </summary>
+    ///
+    /// <typeparam name="TFactory">
+    /// The concrete <see cref="IPluginLoadContextFactory"/> implementation type to register.
+    /// </typeparam>
+    ///
+    /// <param name="services">
+    /// The <see cref="IServiceCollection"/> to configure.
+    /// </param>
+    ///
+    /// <returns>
+    /// The <see cref="IServiceCollection"/> for chaining.
+    /// </returns>
+    public static IServiceCollection UsePluginLoadContextFactory<TFactory>(this IServiceCollection services)
+        where TFactory : class, IPluginLoadContextFactory
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        ServiceDescriptor serviceDescriptor = ServiceDescriptor.Singleton<IPluginLoadContextFactory, TFactory>();
+        services.Replace(serviceDescriptor);
+
         return services;
     }
 
@@ -207,7 +299,7 @@ public static class PluginServiceCollectionExtensions
             }
 
             // Fall back to resolving directly from the host provider if no descriptor was found
-            if (matched is false && serviceType.IsGenericTypeDefinition is false)
+            if (!matched && !serviceType.IsGenericTypeDefinition)
             {
                 Object? instance = hostProvider.GetService(serviceType);
                 if (instance is not null)

@@ -36,7 +36,8 @@ internal sealed class TestPluginWorkspace : IDisposable
         String? subdirectory = null,
         String? assemblyName = null,
         Boolean writeDepsJson = false,
-        IEnumerable<String>? extraReferencePaths = null)
+        IEnumerable<String>? extraReferencePaths = null,
+        Boolean emitPdb = false)
     {
         String dirName = subdirectory ?? $"Plugin_{Guid.NewGuid():N}";
         String asmName = assemblyName ?? $"TestPlugin_{Guid.NewGuid():N}";
@@ -44,7 +45,7 @@ internal sealed class TestPluginWorkspace : IDisposable
         Directory.CreateDirectory(outputDir);
 
         String dllPath = Path.Combine(outputDir, $"{asmName}.dll");
-        CompileToPath(sourceCode, asmName, dllPath, extraReferencePaths);
+        CompileToPath(sourceCode, asmName, dllPath, extraReferencePaths, emitPdb);
 
         if (writeDepsJson)
         {
@@ -87,7 +88,8 @@ internal sealed class TestPluginWorkspace : IDisposable
         String sourceCode,
         String assemblyName,
         String outputDllPath,
-        IEnumerable<String>? extraReferencePaths = null)
+        IEnumerable<String>? extraReferencePaths = null,
+        Boolean emitPdb = false)
     {
         SyntaxTree syntaxTree = CSharpSyntaxTree.ParseText(
             sourceCode,
@@ -110,7 +112,21 @@ internal sealed class TestPluginWorkspace : IDisposable
                 OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable));
 
-        EmitResult emitResult = compilation.Emit(outputDllPath);
+        EmitResult emitResult;
+        if (emitPdb)
+        {
+            using FileStream peStream = File.Create(outputDllPath);
+            using FileStream pdbStream = File.Create(Path.ChangeExtension(outputDllPath, ".pdb"));
+            emitResult = compilation.Emit(
+                peStream,
+                pdbStream,
+                options: new EmitOptions(debugInformationFormat: DebugInformationFormat.PortablePdb));
+        }
+        else
+        {
+            emitResult = compilation.Emit(outputDllPath);
+        }
+
         if (emitResult.Success is false)
         {
             String diagnostics = String.Join(

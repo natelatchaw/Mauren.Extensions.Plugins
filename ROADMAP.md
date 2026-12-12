@@ -17,32 +17,19 @@ This document tracks progress and remaining work for adding full ASP.NET Core / 
   - **Per-plugin linked stopping token (`HostedServiceManager`):** Replaced direct `ApplicationStopping` forwarding with a per-plugin linked `CancellationTokenSource` that cancels and disposes on plugin unload, detaching plugin callbacks from the host's lifetime token.
   - **Proactive circuit scope eviction (`PluginComponentRegistry` & `PluginComponentScopeCache`):** Track active host-scoped `PluginComponentScopeCache` instances and immediately evict/dispose cached plugin `AsyncServiceScope` entries during `OnUnloadingAsync` instead of waiting for long-lived Blazor circuits to disconnect.
   - **Host shutdown teardown (`PluginLoader<TContract>`):** Implemented `IAsyncDisposable` and `IDisposable` on `PluginLoader<TContract>` to tear down remaining plugins on host disposal, with safe concurrency handling and `ObjectDisposedException` guards on subsequent operations; cleared replaced `previous` context reference before `OnLoadedAsync` notifications on reload.
-  - Added full XML documentation and unit tests (`56/56` passing, `0` warnings).
+- [x] **Clean Unload (Phase 2) — Pluggable Assembly Loading & Disk Unlocking Strategies**
+  - Extracted shared `PluginLoadContextBase` with host-shared assembly lookup, `AssemblyDependencyResolver`, sibling-DLL fallback, and unmanaged library loading.
+  - Promoted `PluginLoadContextFactory` (direct disk loading) to `public` and added two new concrete `IPluginLoadContextFactory` implementations:
+    - `InMemoryPluginLoadContextFactory` (stream-based loading of managed DLLs & optional PDBs, plus non-physical `IFileInfo` support).
+    - `ShadowCopyPluginLoadContextFactory` + `ShadowCopyOptions` (isolated per-session shadow-copying of managed & native dependencies, read-only attribute stripping, recursion guard, and opportunistic + disposal cleanup).
+  - Exposed both global (`UseInMemoryPluginLoading`, `UseShadowCopyPluginLoading`, `UsePluginLoadContextFactory<TFactory>`) and per-contract (`PluginLoaderOptions.UseInMemoryLoading`, `UseShadowCopying`, `UseLoadContextFactory`) configuration with proper ownership disposal in `PluginLoader<TContract>`.
+  - Added full XML documentation, updated `src/Mauren.Extensions.Plugins/README.md`, and added unit tests covering PDB loading, sibling dependencies, immediate Windows folder deletion, shadow-copy cleanup, global/per-contract overrides, and collectible ALC garbage collection.
 
 ---
 
 ## Remaining Work
 
-### 1. Clean Unload (Phase 2) — Disk Unlocking & Folder Deletion on Windows
-
-Even after eliminating library-side GC roots, deleting a plugin's parent folder on disk immediately after `UnloadAsync` can still fail on Windows because:
-- `PluginLoadContext` (`src/Mauren.Extensions.Plugins/Internal/PluginLoadContext.cs`) currently loads managed assemblies from disk via `LoadFromAssemblyPath`, which memory-maps `.dll`/`.pdb` files until the `AssemblyLoadContext` is garbage-collected.
-- Native dependencies loaded via `LoadUnmanagedDllFromPath` keep OS file locks until unloaded/collected.
-- ASP.NET Core / Blazor framework internals (e.g., reflection/delegate/router caches) may retain short- or long-lived references to plugin `Type` objects, delaying or preventing `AssemblyLoadContext` collection.
-
-**Tasks:**
-- [ ] Decide on the disk-unlocking strategy (configurable via `PluginLoaderOptions`):
-  - **Option A — In-memory loading (`LoadFromStream`):** Load managed `.dll` (and optional `.pdb`) bytes into memory streams so managed files are never locked on disk. *(Trade-off: `Assembly.Location` becomes empty; native `.dll`s still need separate handling.)*
-  - **Option B — Shadow copying:** Copy the plugin directory/binaries into an ephemeral per-load temp folder, load from the shadow copy, and clean up shadow folders on unload/next startup. *(Works for managed assemblies, PDBs, native DLLs, and preserves `Assembly.Location`.)*
-- [ ] Implement the chosen strategy in `PluginLoadContext` / `PluginLoadContextFactory` and expose any configuration on `PluginLoaderOptions`.
-- [ ] Add unit/integration tests verifying:
-  - Collectible `AssemblyLoadContext` unload (`WeakReference` + GC verification for core loader).
-  - Immediate deletion/overwrite of the plugin's parent directory on disk after `UnloadAsync`.
-- [ ] Document host/framework caveats (e.g., Blazor/ASP.NET Core internal reflection caches and plugin-authored static/event-handler hygiene) in `README.md`.
-
----
-
-### 2. Step 3 — Dynamic Static Assets & Scoped CSS
+### 1. Step 3 — Dynamic Static Assets & Scoped CSS
 
 Support static web assets shipped by dynamically loaded Razor Class Library plugins (`wwwroot/`, `/_content/{AssemblyName}/...`, and Blazor CSS isolation bundles such as `{AssemblyName}.styles.css` / `*.bundle.scp.css`).
 
@@ -59,7 +46,7 @@ Support static web assets shipped by dynamically loaded Razor Class Library plug
 
 ---
 
-### 3. Step 4 (Optional) — Plugin-Defined Authorization Policies & Handlers
+### 2. Step 4 (Optional) — Plugin-Defined Authorization Policies & Handlers
 
 Host-level authorization via `app.MapPluginEndpoints<TContract>().RequireAuthorization(...)` and `[Authorize]` attributes on plugin endpoints/components is already supported. Evaluate whether plugins also need to contribute their own authorization primitives at runtime.
 

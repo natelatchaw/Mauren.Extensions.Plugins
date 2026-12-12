@@ -111,6 +111,14 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     public void Dispose()
     {
         Interlocked.Exchange(ref _subscription, null)?.Dispose();
+
+        foreach (String pluginId in _runningHostedServices.Keys)
+        {
+            if (_runningHostedServices.TryRemove(pluginId, out PluginHostedServicesEntry? entry))
+            {
+                entry.DisposeTokenSource();
+            }
+        }
     }
 
     /// <inheritdoc/>

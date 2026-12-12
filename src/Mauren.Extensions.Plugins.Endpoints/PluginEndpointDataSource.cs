@@ -445,6 +445,8 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
 
         lock (_lock)
         {
+            _pluginEndpoints.Clear();
+            _endpoints = [];
             _changeTokenSource.Dispose();
         }
     }

@@ -134,7 +134,7 @@ Inject `IPluginComponentAssemblies` into your host's `Routes.razor` and pass `As
 
 In addition to per-request scoping on plugin HTTP endpoints, `@inject` property activation for Razor components is assembly-aware:
 
-- **Interactive Server circuits (`/_blazor`):** A plugin `AsyncServiceScope` is lazily created per plugin and bound to the host circuit's DI scope, so multiple components from the same plugin share circuit-scoped plugin services and dispose cleanly when the circuit disconnects.
+- **Interactive Server circuits (`/_blazor`):** A plugin `AsyncServiceScope` is lazily created per plugin and bound to the host circuit's DI scope, so multiple components from the same plugin share circuit-scoped plugin services. Cached plugin scopes are proactively evicted and disposed immediately when a plugin unloads—even while circuits remain open—as well as when the circuit disconnects.
 - **Host-rendered plugin child components (widgets):** Non-routable plugin components rendered inside host pages (for example, via `<DynamicComponent>`) automatically resolve their `@inject` properties from a composite host/plugin scope tied to the host's request or circuit scope.
 - **Cross-plugin child components:** A plugin page rendering a child component from another plugin resolves each component's services from its own plugin container (with host-first fallback).
 

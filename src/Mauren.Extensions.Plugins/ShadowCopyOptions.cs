@@ -1,0 +1,23 @@
+﻿using System;
+using System.IO;
+
+namespace Mauren.Extensions.Plugins;
+
+/// <summary>
+/// Configuration options for <see cref="ShadowCopyPluginLoadContextFactory"/>.
+/// </summary>
+public sealed class ShadowCopyOptions
+{
+    /// <summary>
+    /// Gets or sets the root directory under which per-session shadow-copy folders are created.
+    /// Defaults to a subdirectory under <see cref="Path.GetTempPath"/>.
+    /// </summary>
+    public String BaseDirectory { get; set; } = Path.Combine(Path.GetTempPath(), "Mauren.Extensions.Plugins", "ShadowCopy");
+
+    /// <summary>
+    /// Gets or sets whether subdirectories of the plugin folder (such as <c>runtimes/</c>
+    /// native libraries and satellite resource assemblies) are copied alongside the plugin.
+    /// Defaults to <see langword="true"/>.
+    /// </summary>
+    public Boolean CopySubdirectories { get; set; } = true;
+}
