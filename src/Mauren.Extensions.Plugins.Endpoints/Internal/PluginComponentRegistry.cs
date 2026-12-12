@@ -28,7 +28,8 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
 
     /// <summary>
     /// Synchronizes access to <see cref="_plugins"/>, <see cref="_assemblyProviders"/>,
-    /// <see cref="_routableAssemblies"/>, and <see cref="_scopeCaches"/>.
+    /// <see cref="_routableAssemblies"/>, <see cref="_scopeCaches"/>, <see cref="_trackedDisposables"/>,
+    /// and <see cref="_disposed"/>.
     /// </summary>
     private readonly Lock _lock = new();
 
@@ -53,6 +54,17 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     /// </summary>
     private readonly HashSet<PluginComponentScopeCache> _scopeCaches = [];
 
+    /// <summary>
+    /// Additional host-lifetime disposables (such as dynamically mapped Razor component endpoint data sources)
+    /// cleaned up when this registry is disposed.
+    /// </summary>
+    private readonly List<IDisposable> _trackedDisposables = [];
+
+    /// <summary>
+    /// Indicates whether this registry has already been disposed.
+    /// </summary>
+    private Boolean _disposed;
+
     /// <inheritdoc />
     public event Action? Changed;
 
@@ -75,7 +87,7 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
 
         _logger = logger;
         _subscriptions = sources
-            .Select(source => source.Attach(this))
+            .Select((IPluginComponentSource source) => source.Attach(this))
             .ToArray();
     }
 
@@ -144,7 +156,7 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     {
         Assembly[] allAssemblies = assemblies.ToArray();
         Assembly[] routableAssemblies = allAssemblies
-            .Where(assembly => assembly.HasRoutableComponents())
+            .Where((Assembly assembly) => assembly.HasRoutableComponents())
             .ToArray();
 
         PluginKey key = new(contractType, pluginId);
@@ -251,6 +263,34 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     }
 
     /// <summary>
+    /// Tracks a host-lifetime <see cref="IDisposable"/> resource so it is disposed automatically
+    /// when this registry is disposed on host shutdown.
+    /// </summary>
+    ///
+    /// <param name="disposable">
+    /// The disposable resource to track.
+    /// </param>
+    internal void TrackDisposable(IDisposable disposable)
+    {
+        ArgumentNullException.ThrowIfNull(disposable);
+
+        Boolean alreadyDisposed;
+        lock (_lock)
+        {
+            alreadyDisposed = _disposed;
+            if (!alreadyDisposed)
+            {
+                _trackedDisposables.Add(disposable);
+            }
+        }
+
+        if (alreadyDisposed)
+        {
+            disposable.Dispose();
+        }
+    }
+
+    /// <summary>
     /// Removes assembly-to-provider mappings owned by <paramref name="entry"/>.
     /// Must be called while holding <see cref="_lock"/>.
     /// </summary>
@@ -312,7 +352,7 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     private void RebuildRoutableSnapshotLocked()
     {
         _routableAssemblies = _plugins.Values
-            .SelectMany(entry => entry.RoutableAssemblies)
+            .SelectMany((PluginEntry entry) => entry.RoutableAssemblies)
             .Distinct()
             .ToArray();
     }
@@ -350,17 +390,32 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     /// <inheritdoc />
     void IDisposable.Dispose()
     {
+        IDisposable[] trackedDisposables;
+
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            trackedDisposables = [.. _trackedDisposables];
+            _trackedDisposables.Clear();
+            _plugins.Clear();
+            _assemblyProviders.Clear();
+            _routableAssemblies = [];
+            _scopeCaches.Clear();
+        }
+
         foreach (IDisposable subscription in _subscriptions)
         {
             subscription.Dispose();
         }
 
-        lock (_lock)
+        foreach (IDisposable disposable in trackedDisposables)
         {
-            _plugins.Clear();
-            _assemblyProviders.Clear();
-            _routableAssemblies = [];
-            _scopeCaches.Clear();
+            disposable.Dispose();
         }
     }
 

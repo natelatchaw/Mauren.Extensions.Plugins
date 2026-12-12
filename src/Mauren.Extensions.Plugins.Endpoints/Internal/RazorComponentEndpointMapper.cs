@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Endpoints;
@@ -22,10 +23,15 @@ internal sealed class RazorComponentEndpointMapper<TRootComponent> : IPluginEndp
     where TRootComponent : IComponent
 {
     /// <summary>
-    /// An optional callback used to apply conventions to the generated Razor component endpoints.
+    /// Synchronizes access to <see cref="_configurations"/>.
     /// </summary>
-    private readonly Action<RazorComponentsEndpointConventionBuilder>? _configure;
-    
+    private readonly Lock _lock = new();
+
+    /// <summary>
+    /// Callbacks applied to each generated <see cref="RazorComponentsEndpointConventionBuilder"/>.
+    /// </summary>
+    private readonly List<Action<RazorComponentsEndpointConventionBuilder>> _configurations = [];
+
     /// <summary>
     /// Initializes a new instance of the <see cref="RazorComponentEndpointMapper{TRootComponent}"/> class.
     /// </summary>
@@ -36,7 +42,27 @@ internal sealed class RazorComponentEndpointMapper<TRootComponent> : IPluginEndp
     /// </param>
     public RazorComponentEndpointMapper(Action<RazorComponentsEndpointConventionBuilder>? configure = null)
     {
-        _configure = configure;
+        if (configure is not null)
+        {
+            _configurations.Add(configure);
+        }
+    }
+
+    /// <summary>
+    /// Appends a configuration callback to apply to future (and remapped) Razor component endpoint builds.
+    /// </summary>
+    ///
+    /// <param name="configure">
+    /// The delegate to invoke on each generated <see cref="RazorComponentsEndpointConventionBuilder"/>.
+    /// </param>
+    internal void AddConfiguration(Action<RazorComponentsEndpointConventionBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+
+        lock (_lock)
+        {
+            _configurations.Add(configure);
+        }
     }
 
     /// <inheritdoc/>
@@ -58,6 +84,12 @@ internal sealed class RazorComponentEndpointMapper<TRootComponent> : IPluginEndp
             return;
         }
 
+        Action<RazorComponentsEndpointConventionBuilder>[] configurations;
+        lock (_lock)
+        {
+            configurations = [.. _configurations];
+        }
+
         // Initialize a temporary endpoint route builder via the host ServiceProvider
         HostEndpointRouteBuilder tempBuilder = new(hostServices);
 
@@ -68,8 +100,11 @@ internal sealed class RazorComponentEndpointMapper<TRootComponent> : IPluginEndp
                 .MapRazorComponents<TRootComponent>()
                 .AddAdditionalAssemblies(componentAssemblies.ToArray());
 
-            // Apply conventions configured by the host
-            _configure?.Invoke(conventionBuilder);
+            // Apply all conventions configured by the host
+            foreach (Action<RazorComponentsEndpointConventionBuilder> configure in configurations)
+            {
+                configure.Invoke(conventionBuilder);
+            }
 
             List<Endpoint> pluginPageEndpoints = tempBuilder.DataSources
                 .SelectMany((EndpointDataSource endpointDataSource) => endpointDataSource.Endpoints)
@@ -130,16 +165,16 @@ file sealed class HostEndpointRouteBuilder : IEndpointRouteBuilder
     {
         _serviceProvider = serviceProvider;
     }
-    
+
     /// <inheritdoc/>
     IServiceProvider IEndpointRouteBuilder.ServiceProvider => _serviceProvider;
-    
+
     /// <inheritdoc/>
     ICollection<EndpointDataSource> IEndpointRouteBuilder.DataSources => _dataSources;
-    
+
     /// <inheritdoc/>
     IApplicationBuilder IEndpointRouteBuilder.CreateApplicationBuilder() => new ApplicationBuilder(_serviceProvider);
-    
+
     /// <summary>
     /// Gets the collection of <see cref="EndpointDataSource"/> instances registered on this builder.
     /// </summary>

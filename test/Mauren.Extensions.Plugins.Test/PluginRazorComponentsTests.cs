@@ -89,31 +89,39 @@ public sealed class PluginRazorComponentsTests
         }
         """;
 
-    private static (WebApplication App, EndpointDataSource PluginDataSource) CreateBlazorWebApp(
+    private static (WebApplication App, EndpointDataSource RazorDataSource) CreateBlazorWebApp(
         Action<RazorComponentsEndpointConventionBuilder>? configureRazor = null,
         Action<IServiceCollection>? configureServices = null,
-        Action<PluginEndpointConventionBuilder>? configureConventions = null,
-        Action<PluginLoaderOptions>? configureLoader = null)
+        Action<PluginRazorComponentsEndpointConventionBuilder>? configureConventions = null,
+        Action<PluginLoaderOptions>? configureLoader = null,
+        Boolean enableInteractiveServer = false)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
-        builder.Services.AddRazorComponents();
-        builder.Services.AddScoped(_ => new HostOnlyService("host-blazor-svc"));
+        IRazorComponentsBuilder razorBuilder = builder.Services.AddRazorComponents();
+        if (enableInteractiveServer)
+        {
+            razorBuilder.AddInteractiveServerComponents();
+        }
+
+        builder.Services.AddScoped((IServiceProvider _) => new HostOnlyService("host-blazor-svc"));
         configureServices?.Invoke(builder.Services);
         builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration, configureLoader);
-        builder.Services.AddPluginEndpoints<ITestPlugin>(options =>
-        {
-            options.AddRazorComponents<TestRouterApp>(configureRazor);
-        });
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
 
         WebApplication app = builder.Build();
-        app.MapRazorComponents<TestRouterApp>();
+        RazorComponentsEndpointConventionBuilder hostRazor = app.MapRazorComponents<TestRouterApp>();
+        if (enableInteractiveServer)
+        {
+            hostRazor.AddInteractiveServerRenderMode();
+        }
 
         Int32 beforeCount = ((IEndpointRouteBuilder)app).DataSources.Count;
-        PluginEndpointConventionBuilder conventionBuilder = app.MapPluginEndpoints<ITestPlugin>();
+        PluginRazorComponentsEndpointConventionBuilder conventionBuilder =
+            app.MapPluginRazorComponents<ITestPlugin, TestRouterApp>(configureRazor);
         configureConventions?.Invoke(conventionBuilder);
-        EndpointDataSource pluginDataSource = ((IEndpointRouteBuilder)app).DataSources.Skip(beforeCount).Single();
+        EndpointDataSource razorDataSource = ((IEndpointRouteBuilder)app).DataSources.Skip(beforeCount).Single();
 
-        return (app, pluginDataSource);
+        return (app, razorDataSource);
     }
 
     private static async Task<(Int32 StatusCode, String Html)> RenderEndpointAsync(
@@ -142,79 +150,248 @@ public sealed class PluginRazorComponentsTests
     }
 
     [TestMethod]
-    public async Task AddRazorComponents_DiscoversOnlyPublicConcreteRoutableComponentsDoesNotDuplicateHostPagesAndCoexistsWithMinimalApis()
+    public async Task MapPluginRazorComponents_DiscoversOnlyPublicConcreteRoutableComponentsDoesNotDuplicateHostPagesAndCoexistsWithMinimalApis()
     {
         using TestPluginWorkspace workspace = new();
         CompiledPlugin compiled = workspace.CompilePlugin(RazorComponentPluginSource);
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
-        (WebApplication app, EndpointDataSource dataSource) = CreateBlazorWebApp(
-            convention => convention.WithMetadata("PluginRazorConventionApplied"));
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddRazorComponents();
+        builder.Services.AddScoped((IServiceProvider _) => new HostOnlyService("host-blazor-svc"));
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginEndpoints<ITestPlugin>();
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
 
-        await using (app)
-        {
-            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
-            String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        await using WebApplication app = builder.Build();
+        app.MapRazorComponents<TestRouterApp>();
 
-            List<RouteEndpoint> endpoints = dataSource.Endpoints.OfType<RouteEndpoint>().ToList();
-            List<String?> routePatterns = endpoints.Select(e => e.RoutePattern.RawText).ToList();
+        Int32 beforeApiCount = ((IEndpointRouteBuilder)app).DataSources.Count;
+        app.MapPluginEndpoints<ITestPlugin>();
+        EndpointDataSource apiDataSource = ((IEndpointRouteBuilder)app).DataSources.Skip(beforeApiCount).Single();
 
-            // Plugin Minimal API endpoint + plugin routable Razor component both exist
-            CollectionAssert.Contains(routePatterns, "/plugin/api/ping");
-            CollectionAssert.Contains(routePatterns, "/plugin/page");
+        Int32 beforeRazorCount = ((IEndpointRouteBuilder)app).DataSources.Count;
+        app.MapPluginRazorComponents<ITestPlugin, TestRouterApp>(
+            (RazorComponentsEndpointConventionBuilder convention) => convention.WithMetadata("PluginRazorConventionApplied"));
+        EndpointDataSource razorDataSource = ((IEndpointRouteBuilder)app).DataSources.Skip(beforeRazorCount).Single();
 
-            // Host-owned page must NOT be duplicated in plugin data source
-            CollectionAssert.DoesNotContain(routePatterns, "/host-only-page");
-            CollectionAssert.DoesNotContain(routePatterns, "/host-widget-page");
+        IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
 
-            // Internal, abstract, and non-routable components must NOT be mapped
-            CollectionAssert.DoesNotContain(routePatterns, "/plugin/internal-page");
-            CollectionAssert.DoesNotContain(routePatterns, "/plugin/abstract-page");
+        List<RouteEndpoint> apiEndpoints = apiDataSource.Endpoints.OfType<RouteEndpoint>().ToList();
+        List<RouteEndpoint> razorEndpoints = razorDataSource.Endpoints.OfType<RouteEndpoint>().ToList();
+        List<String?> apiPatterns = apiEndpoints.Select((RouteEndpoint e) => e.RoutePattern.RawText).ToList();
+        List<String?> razorPatterns = razorEndpoints.Select((RouteEndpoint e) => e.RoutePattern.RawText).ToList();
 
-            // Convention callback was applied to plugin Razor component endpoint
-            RouteEndpoint pageEndpoint = endpoints.Single(e => e.RoutePattern.RawText == "/plugin/page");
-            Assert.AreEqual("PluginRazorConventionApplied", pageEndpoint.Metadata.GetMetadata<String>());
-            Assert.IsNotNull(pageEndpoint.Metadata.GetMetadata<ComponentTypeMetadata>());
-            Assert.AreEqual("PluginRoutablePage", pageEndpoint.Metadata.GetMetadata<ComponentTypeMetadata>()!.Type.Name);
+        // Minimal APIs and Razor components are cleanly separated into their respective data sources
+        CollectionAssert.Contains(apiPatterns, "/plugin/api/ping");
+        CollectionAssert.DoesNotContain(apiPatterns, "/plugin/page");
 
-            // Unloading removes both Razor component and Minimal API endpoints
-            await loader.UnloadAsync(id);
-            Assert.AreEqual(0, dataSource.Endpoints.Count);
-        }
+        CollectionAssert.Contains(razorPatterns, "/plugin/page");
+        CollectionAssert.DoesNotContain(razorPatterns, "/plugin/api/ping");
+
+        // Host-owned pages must NOT be duplicated in plugin data source
+        CollectionAssert.DoesNotContain(razorPatterns, "/host-only-page");
+        CollectionAssert.DoesNotContain(razorPatterns, "/host-widget-page");
+
+        // Internal, abstract, and non-routable components must NOT be mapped
+        CollectionAssert.DoesNotContain(razorPatterns, "/plugin/internal-page");
+        CollectionAssert.DoesNotContain(razorPatterns, "/plugin/abstract-page");
+
+        // Convention callback was applied to plugin Razor component endpoint
+        RouteEndpoint pageEndpoint = razorEndpoints.Single((RouteEndpoint e) => e.RoutePattern.RawText == "/plugin/page");
+        Assert.AreEqual("PluginRazorConventionApplied", pageEndpoint.Metadata.GetMetadata<String>());
+        Assert.IsNotNull(pageEndpoint.Metadata.GetMetadata<ComponentTypeMetadata>());
+        Assert.AreEqual("PluginRoutablePage", pageEndpoint.Metadata.GetMetadata<ComponentTypeMetadata>()!.Type.Name);
+
+        // Unloading removes both Razor component and Minimal API endpoints
+        await loader.UnloadAsync(id);
+        Assert.AreEqual(0, apiDataSource.Endpoints.Count);
+        Assert.AreEqual(0, razorDataSource.Endpoints.Count);
     }
 
     [TestMethod]
-    public async Task MapPluginEndpoints_ConventionsApplyToBothMinimalApiAndRazorComponentEndpoints()
+    public async Task MapPluginRazorComponents_ConventionsAndMapGroupApplyIndependentlyFromMinimalApiEndpoints()
     {
         using TestPluginWorkspace workspace = new();
         CompiledPlugin compiled = workspace.CompilePlugin(RazorComponentPluginSource);
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
-        (WebApplication app, EndpointDataSource dataSource) = CreateBlazorWebApp(
-            configureConventions: conventions => conventions
-                .RequireAuthorization("AllPluginsPolicy")
-                .DisableAntiforgery());
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddRazorComponents();
+        builder.Services.AddScoped((IServiceProvider _) => new HostOnlyService("host-blazor-svc"));
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginEndpoints<ITestPlugin>();
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
 
-        await using (app)
+        await using WebApplication app = builder.Build();
+        app.MapRazorComponents<TestRouterApp>();
+
+        app.MapGroup("/api")
+            .MapPluginEndpoints<ITestPlugin>()
+            .RequireAuthorization("ApiPolicy");
+
+        app.MapGroup("/ui")
+            .MapPluginRazorComponents<ITestPlugin, TestRouterApp>()
+            .RequireAuthorization("UiPolicy")
+            .DisableAntiforgery();
+
+        IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        List<RouteEndpoint> allEndpoints = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany((EndpointDataSource ds) => ds.Endpoints)
+            .OfType<RouteEndpoint>()
+            .ToList();
+
+        RouteEndpoint apiEndpoint = allEndpoints.Single((RouteEndpoint e) => e.RoutePattern.RawText == "/api/plugin/api/ping");
+        RouteEndpoint pageEndpoint = allEndpoints.Single((RouteEndpoint e) => e.RoutePattern.RawText == "/ui/plugin/page");
+
+        Assert.AreEqual("ApiPolicy", apiEndpoint.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
+        Assert.AreEqual("UiPolicy", pageEndpoint.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
+
+        IAntiforgeryMetadata? pageAntiforgery = pageEndpoint.Metadata.GetMetadata<IAntiforgeryMetadata>();
+        Assert.IsNotNull(pageAntiforgery);
+        Assert.IsFalse(pageAntiforgery.RequiresValidation, "DisableAntiforgery convention should override Razor component antiforgery metadata.");
+    }
+
+    [TestMethod]
+    public async Task MapPluginRazorComponents_AddInteractiveServerRenderMode_AppliesForPostLoadedAndPreLoadedPlugins()
+    {
+        const String interactivePagePluginSource = """
+            using Microsoft.AspNetCore.Components;
+            using Microsoft.AspNetCore.Components.Rendering;
+            using Microsoft.AspNetCore.Components.Web;
+            using Mauren.Extensions.Plugins.Test.Infrastructure;
+
+            public sealed class InteractiveServerPlugin : ITestPlugin
+            {
+                public string Name => "InteractiveServerPlugin";
+            }
+
+            [Route("/plugin/interactive")]
+            public sealed class InteractiveServerPage : ComponentBase
+            {
+                protected override void BuildRenderTree(RenderTreeBuilder builder)
+                {
+                    builder.OpenComponent<InteractiveCounterChild>(0);
+                    builder.AddComponentRenderMode(RenderMode.InteractiveServer);
+                    builder.CloseComponent();
+                }
+            }
+
+            public sealed class InteractiveCounterChild : ComponentBase
+            {
+                protected override void BuildRenderTree(RenderTreeBuilder builder)
+                {
+                    builder.OpenElement(0, "p");
+                    builder.AddContent(1, "InteractiveCounterReady");
+                    builder.CloseElement();
+                }
+            }
+            """;
+
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(interactivePagePluginSource, assemblyName: "InteractiveServerPluginAsm");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        // Case 1: Plugin loaded AFTER MapPluginRazorComponents().AddInteractiveServerRenderMode()
+        (WebApplication postLoadApp, EndpointDataSource postLoadDataSource) = CreateBlazorWebApp(
+            configureConventions: (PluginRazorComponentsEndpointConventionBuilder conventions) => conventions
+                .AddInteractiveServerRenderMode()
+                .RequireAuthorization("InteractivePolicy"),
+            enableInteractiveServer: true);
+
+        await using (postLoadApp)
         {
-            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            IPluginLoader<ITestPlugin> loader = postLoadApp.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
             await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
 
-            List<RouteEndpoint> endpoints = dataSource.Endpoints.OfType<RouteEndpoint>().ToList();
-            RouteEndpoint apiEndpoint = endpoints.Single(e => e.RoutePattern.RawText == "/plugin/api/ping");
-            RouteEndpoint pageEndpoint = endpoints.Single(e => e.RoutePattern.RawText == "/plugin/page");
+            RouteEndpoint pageEndpoint = postLoadDataSource.Endpoints
+                .OfType<RouteEndpoint>()
+                .Single((RouteEndpoint e) => e.RoutePattern.RawText == "/plugin/interactive");
 
-            Assert.AreEqual("AllPluginsPolicy", apiEndpoint.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
-            Assert.AreEqual("AllPluginsPolicy", pageEndpoint.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
+            Assert.AreEqual("InteractivePolicy", pageEndpoint.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
 
-            IAntiforgeryMetadata? pageAntiforgery = pageEndpoint.Metadata.GetMetadata<IAntiforgeryMetadata>();
-            Assert.IsNotNull(pageAntiforgery);
-            Assert.IsFalse(pageAntiforgery.RequiresValidation, "DisableAntiforgery convention should override Razor component antiforgery metadata.");
+            (Int32 statusCode, String html) = await RenderEndpointAsync(postLoadApp.Services, pageEndpoint, "/plugin/interactive");
+            Assert.AreEqual(200, statusCode);
+            StringAssert.Contains(html, "InteractiveCounterReady");
+            StringAssert.Contains(html, "\"type\":\"server\"");
+        }
+
+        // Case 2: Plugin loaded BEFORE MapPluginRazorComponents() and BEFORE .AddInteractiveServerRenderMode()
+        WebApplicationBuilder preLoadBuilder = WebApplication.CreateBuilder();
+        preLoadBuilder.Services.AddRazorComponents().AddInteractiveServerComponents();
+        preLoadBuilder.Services.AddPluginLoader<ITestPlugin>(preLoadBuilder.Configuration);
+        preLoadBuilder.Services.AddPluginRazorComponents<ITestPlugin>();
+
+        await using WebApplication preLoadApp = preLoadBuilder.Build();
+        preLoadApp.MapRazorComponents<TestRouterApp>().AddInteractiveServerRenderMode();
+
+        IPluginLoader<ITestPlugin> preLoader = preLoadApp.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await preLoader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        Int32 beforeCount = ((IEndpointRouteBuilder)preLoadApp).DataSources.Count;
+        preLoadApp.MapPluginRazorComponents<ITestPlugin, TestRouterApp>()
+            .RequireAuthorization("PreLoadedPolicy")
+            .AddInteractiveServerRenderMode();
+        EndpointDataSource preLoadDataSource = ((IEndpointRouteBuilder)preLoadApp).DataSources.Skip(beforeCount).Single();
+
+        RouteEndpoint preLoadedEndpoint = preLoadDataSource.Endpoints
+            .OfType<RouteEndpoint>()
+            .Single((RouteEndpoint e) => e.RoutePattern.RawText == "/plugin/interactive");
+
+        Assert.AreEqual("PreLoadedPolicy", preLoadedEndpoint.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
+
+        (Int32 preStatusCode, String preHtml) = await RenderEndpointAsync(preLoadApp.Services, preLoadedEndpoint, "/plugin/interactive");
+        Assert.AreEqual(200, preStatusCode);
+        StringAssert.Contains(preHtml, "InteractiveCounterReady");
+        StringAssert.Contains(preHtml, "\"type\":\"server\"");
+    }
+
+    [TestMethod]
+    public async Task MapPluginRazorComponents_WithoutAddPluginRazorComponents_ThrowsInvalidOperationException()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddRazorComponents();
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginLoader<ISecondaryTestPlugin>(builder.Configuration);
+        // Intentionally register Razor components ONLY for a different contract
+        builder.Services.AddPluginRazorComponents<ISecondaryTestPlugin>();
+
+        await using WebApplication app = builder.Build();
+        app.MapRazorComponents<TestRouterApp>();
+
+        InvalidOperationException exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
+            app.MapPluginRazorComponents<ITestPlugin, TestRouterApp>());
+
+        StringAssert.Contains(exception.Message, nameof(ITestPlugin));
+        StringAssert.Contains(exception.Message, "AddPluginRazorComponents");
+    }
+
+    [TestMethod]
+    public async Task AddPluginRazorComponents_AndMapPluginRazorComponents_ThrowOnNullArguments()
+    {
+        IServiceCollection? nullServices = null;
+        IEndpointRouteBuilder? nullEndpoints = null;
+        PluginRazorComponentsEndpointConventionBuilder? nullConventionBuilder = null;
+
+        Assert.ThrowsExactly<ArgumentNullException>(() => nullServices!.AddPluginRazorComponents<ITestPlugin>());
+        Assert.ThrowsExactly<ArgumentNullException>(() => nullEndpoints!.MapPluginRazorComponents<ITestPlugin, TestRouterApp>());
+        Assert.ThrowsExactly<ArgumentNullException>(() => nullConventionBuilder!.AddInteractiveServerRenderMode());
+
+        (WebApplication app, _) = CreateBlazorWebApp();
+        await using (app)
+        {
+            PluginRazorComponentsEndpointConventionBuilder conventionBuilder =
+                app.MapPluginRazorComponents<ITestPlugin, TestRouterApp>();
+            Assert.ThrowsExactly<ArgumentNullException>(() => conventionBuilder.Add(null!));
+            Assert.ThrowsExactly<ArgumentNullException>(() => conventionBuilder.Finally(null!));
         }
     }
 
     [TestMethod]
-    public async Task AddRazorComponents_PluginComponentEndpoint_ExecutesWithCompositeHostAndPluginServices()
+    public async Task MapPluginRazorComponents_PluginComponentEndpoint_ExecutesWithCompositeHostAndPluginServices()
     {
         using TestPluginWorkspace workspace = new();
         CompiledPlugin compiled = workspace.CompilePlugin(RazorComponentPluginSource);
@@ -229,7 +406,7 @@ public sealed class PluginRazorComponentsTests
 
             RouteEndpoint pageEndpoint = dataSource.Endpoints
                 .OfType<RouteEndpoint>()
-                .Single(e => e.RoutePattern.RawText == "/plugin/page");
+                .Single((RouteEndpoint e) => e.RoutePattern.RawText == "/plugin/page");
 
             (Int32 statusCode, String html) = await RenderEndpointAsync(app.Services, pageEndpoint, "/plugin/page");
 
@@ -240,7 +417,7 @@ public sealed class PluginRazorComponentsTests
     }
 
     [TestMethod]
-    public async Task AddRazorComponents_DecoratesExistingHostComponentPropertyActivatorWithoutDoubleWrapping()
+    public async Task AddPluginRazorComponents_DecoratesExistingHostComponentPropertyActivatorWithoutDoubleWrapping()
     {
         RecordingComponentPropertyActivator customActivator = new();
 
@@ -249,12 +426,12 @@ public sealed class PluginRazorComponentsTests
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
         (WebApplication app, EndpointDataSource dataSource) = CreateBlazorWebApp(
-            configureServices: services =>
+            configureServices: (IServiceCollection services) =>
             {
                 services.AddSingleton<IComponentPropertyActivator>(customActivator);
-                // Registering a second contract with AddRazorComponents must not double-wrap
+                // Registering a second contract with AddPluginRazorComponents must not double-wrap
                 services.AddPluginLoader<ISecondaryTestPlugin>(new ConfigurationBuilder().Build());
-                services.AddPluginEndpoints<ISecondaryTestPlugin>(o => o.AddRazorComponents<TestRouterApp>());
+                services.AddPluginRazorComponents<ISecondaryTestPlugin>();
             });
 
         await using (app)
@@ -264,7 +441,7 @@ public sealed class PluginRazorComponentsTests
 
             RouteEndpoint pageEndpoint = dataSource.Endpoints
                 .OfType<RouteEndpoint>()
-                .Single(e => e.RoutePattern.RawText == "/plugin/page");
+                .Single((RouteEndpoint e) => e.RoutePattern.RawText == "/plugin/page");
 
             await RenderEndpointAsync(app.Services, pageEndpoint, "/plugin/page");
 
@@ -274,7 +451,7 @@ public sealed class PluginRazorComponentsTests
     }
 
     [TestMethod]
-    public async Task AddRazorComponents_PluginWithoutRoutableComponents_MapsNoRazorEndpointsAndDoesNotFail()
+    public async Task MapPluginRazorComponents_PluginWithoutRoutableComponents_MapsNoRazorEndpointsAndDoesNotFail()
     {
         const String nonRazorPluginSource = """
             using Mauren.Extensions.Plugins.Test.Infrastructure;
@@ -373,12 +550,12 @@ public sealed class PluginRazorComponentsTests
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Services.AddRazorComponents();
         builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
-        builder.Services.AddPluginEndpoints<ITestPlugin>(options => options.AddRazorComponents<TestRouterApp>());
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
 
         await using WebApplication app = builder.Build();
         IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
 
-        // Load BEFORE IPluginComponentAssemblies or MapPluginEndpoints is resolved
+        // Load BEFORE IPluginComponentAssemblies or MapPluginRazorComponents is resolved
         await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
 
         IPluginComponentAssemblies componentAssemblies = app.Services.GetRequiredService<IPluginComponentAssemblies>();
@@ -410,10 +587,10 @@ public sealed class PluginRazorComponentsTests
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
         (WebApplication app, _) = CreateBlazorWebApp(
-            configureServices: services =>
+            configureServices: (IServiceCollection services) =>
             {
                 services.AddPluginLoader<ISecondaryTestPlugin>(new ConfigurationBuilder().Build());
-                services.AddPluginEndpoints<ISecondaryTestPlugin>(options => options.AddRazorComponents<TestRouterApp>());
+                services.AddPluginRazorComponents<ISecondaryTestPlugin>();
             });
 
         await using (app)
@@ -432,7 +609,7 @@ public sealed class PluginRazorComponentsTests
             String secondaryId = await secondaryLoader.LoadAsync(fileProvider.GetFileInfo(secondaryCompiled.RelativePath));
 
             Assert.AreEqual(2, healthyNotifications, "Throwing subscriber must not block subsequent subscribers.");
-            List<String?> names = componentAssemblies.Assemblies.Select(a => a.GetName().Name).ToList();
+            List<String?> names = componentAssemblies.Assemblies.Select((Assembly a) => a.GetName().Name).ToList();
             CollectionAssert.Contains(names, "PrimaryContractAsm");
             CollectionAssert.Contains(names, "SecondaryContractAsm");
 
@@ -509,8 +686,8 @@ public sealed class PluginRazorComponentsTests
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
         (WebApplication app, _) = CreateBlazorWebApp(
-            configureServices: services => services.AddSingleton(recorder),
-            configureLoader: options => options.ForwardHostService<TestEventRecorder>());
+            configureServices: (IServiceCollection services) => services.AddSingleton(recorder),
+            configureLoader: (PluginLoaderOptions options) => options.ForwardHostService<TestEventRecorder>());
 
         await using (app)
         {
@@ -518,7 +695,7 @@ public sealed class PluginRazorComponentsTests
             await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
 
             IPluginContext<ITestPlugin> pluginContext = loader.Plugins.Single();
-            Assembly pluginAssembly = pluginContext.Context.Assemblies.Single(a => a.GetName().Name == "InteractiveCircuitPlugin");
+            Assembly pluginAssembly = pluginContext.Context.Assemblies.Single((Assembly a) => a.GetName().Name == "InteractiveCircuitPlugin");
             Type pageType = pluginAssembly.GetType("InteractivePluginPage", throwOnError: true)!;
             Type widgetType = pluginAssembly.GetType("InteractiveChildWidget", throwOnError: true)!;
 
@@ -650,8 +827,8 @@ public sealed class PluginRazorComponentsTests
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
         (WebApplication app, _) = CreateBlazorWebApp(
-            configureServices: services => services.AddSingleton(recorder),
-            configureLoader: options => options.ForwardHostService<TestEventRecorder>());
+            configureServices: (IServiceCollection services) => services.AddSingleton(recorder),
+            configureLoader: (PluginLoaderOptions options) => options.ForwardHostService<TestEventRecorder>());
 
         await using (app)
         {
@@ -659,8 +836,8 @@ public sealed class PluginRazorComponentsTests
             String idA = await loader.LoadAsync(fileProvider.GetFileInfo(compiledA.RelativePath));
             await loader.LoadAsync(fileProvider.GetFileInfo(compiledB.RelativePath));
 
-            Assembly assemblyA = loader.Plugins.SelectMany(p => p.Context.Assemblies).Single(a => a.GetName().Name == "EvictPluginA");
-            Assembly assemblyB = loader.Plugins.SelectMany(p => p.Context.Assemblies).Single(a => a.GetName().Name == "EvictPluginB");
+            Assembly assemblyA = loader.Plugins.SelectMany((IPluginContext<ITestPlugin> p) => p.Context.Assemblies).Single((Assembly a) => a.GetName().Name == "EvictPluginA");
+            Assembly assemblyB = loader.Plugins.SelectMany((IPluginContext<ITestPlugin> p) => p.Context.Assemblies).Single((Assembly a) => a.GetName().Name == "EvictPluginB");
             Type widgetAType = assemblyA.GetType("PluginAWidget", throwOnError: true)!;
             Type widgetBType = assemblyB.GetType("PluginBWidget", throwOnError: true)!;
 
@@ -679,20 +856,20 @@ public sealed class PluginRazorComponentsTests
                 // Unload Plugin A while the circuit is still open -> Plugin A's scope must be evicted immediately
                 await loader.UnloadAsync(idA);
 
-                Assert.AreEqual(1, recorder.Events.Count(e => e == "PluginAScopeDisposed"),
+                Assert.AreEqual(1, recorder.Events.Count((String e) => e == "PluginAScopeDisposed"),
                     "Expected Plugin A's cached circuit scope to be proactively disposed during UnloadAsync.");
-                Assert.AreEqual(0, recorder.Events.Count(e => e == "PluginBScopeDisposed"),
+                Assert.AreEqual(0, recorder.Events.Count((String e) => e == "PluginBScopeDisposed"),
                     "Unloading Plugin A must NOT evict Plugin B's cached circuit scope.");
             }
 
             // Closing the circuit disposes Plugin B's scope and must NOT double-dispose Plugin A's already-evicted scope
-            Assert.AreEqual(1, recorder.Events.Count(e => e == "PluginAScopeDisposed"));
-            Assert.AreEqual(1, recorder.Events.Count(e => e == "PluginBScopeDisposed"));
+            Assert.AreEqual(1, recorder.Events.Count((String e) => e == "PluginAScopeDisposed"));
+            Assert.AreEqual(1, recorder.Events.Count((String e) => e == "PluginBScopeDisposed"));
         }
     }
 
     [TestMethod]
-    public async Task HostPage_RenderingNonRoutablePluginWidget_ResolvesPluginServicesAndDisposesScope()
+    public async Task HostPage_RenderingNonRoutablePluginWidget_WorksWithAddPluginRazorComponentsAlone()
     {
         const String widgetPluginSource = """
             using System;
@@ -750,36 +927,38 @@ public sealed class PluginRazorComponentsTests
         CompiledPlugin compiled = workspace.CompilePlugin(widgetPluginSource, assemblyName: "HostRenderedWidgetPlugin");
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
-        (WebApplication app, _) = CreateBlazorWebApp(
-            configureServices: services =>
-            {
-                services.AddSingleton(recorder);
-                services.AddSingleton(holder);
-            },
-            configureLoader: options => options.ForwardHostService<TestEventRecorder>());
+        // Intentionally call ONLY AddPluginRazorComponents (no AddPluginEndpoints, no MapPluginRazorComponents)
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddRazorComponents();
+        builder.Services.AddScoped((IServiceProvider _) => new HostOnlyService("host-blazor-svc"));
+        builder.Services.AddSingleton(recorder);
+        builder.Services.AddSingleton(holder);
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration,
+            (PluginLoaderOptions options) => options.ForwardHostService<TestEventRecorder>());
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
 
-        await using (app)
-        {
-            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
-            await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        await using WebApplication app = builder.Build();
+        app.MapRazorComponents<TestRouterApp>();
 
-            Assembly pluginAssembly = loader.Plugins.Single().Context.Assemblies
-                .Single(a => a.GetName().Name == "HostRenderedWidgetPlugin");
-            holder.WidgetType = pluginAssembly.GetType("DashboardWidget", throwOnError: true)!;
+        IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
 
-            // Locate the HOST's own /host-widget-page endpoint (not wrapped by PluginEndpointRouteBuilder)
-            RouteEndpoint hostEndpoint = ((IEndpointRouteBuilder)app).DataSources
-                .SelectMany(ds => ds.Endpoints)
-                .OfType<RouteEndpoint>()
-                .Single(e => e.RoutePattern.RawText == "/host-widget-page");
+        Assembly pluginAssembly = loader.Plugins.Single().Context.Assemblies
+            .Single((Assembly a) => a.GetName().Name == "HostRenderedWidgetPlugin");
+        holder.WidgetType = pluginAssembly.GetType("DashboardWidget", throwOnError: true)!;
 
-            (Int32 statusCode, String html) = await RenderEndpointAsync(app.Services, hostEndpoint, "/host-widget-page");
+        // Locate the HOST's own /host-widget-page endpoint (not wrapped by PluginEndpointRouteBuilder)
+        RouteEndpoint hostEndpoint = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany((EndpointDataSource ds) => ds.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Single((RouteEndpoint e) => e.RoutePattern.RawText == "/host-widget-page");
 
-            Assert.AreEqual(200, statusCode);
-            StringAssert.Contains(html, "host-widget-host");
-            StringAssert.Contains(html, "FromPluginWidgetService|host-blazor-svc");
-            CollectionAssert.Contains(recorder.Events.ToList(), "WidgetScopeDisposed");
-        }
+        (Int32 statusCode, String html) = await RenderEndpointAsync(app.Services, hostEndpoint, "/host-widget-page");
+
+        Assert.AreEqual(200, statusCode);
+        StringAssert.Contains(html, "host-widget-host");
+        StringAssert.Contains(html, "FromPluginWidgetService|host-blazor-svc");
+        CollectionAssert.Contains(recorder.Events.ToList(), "WidgetScopeDisposed");
     }
 
     [TestMethod]
@@ -877,7 +1056,7 @@ public sealed class PluginRazorComponentsTests
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
         (WebApplication app, EndpointDataSource dataSource) = CreateBlazorWebApp(
-            configureServices: services => services.AddSingleton(holder));
+            configureServices: (IServiceCollection services) => services.AddSingleton(holder));
 
         await using (app)
         {
@@ -886,13 +1065,13 @@ public sealed class PluginRazorComponentsTests
             await loader.LoadAsync(fileProvider.GetFileInfo(compiledB.RelativePath));
 
             Assembly pluginBAssembly = loader.Plugins
-                .SelectMany(p => p.Context.Assemblies)
-                .Single(a => a.GetName().Name == "CrossPluginB");
+                .SelectMany((IPluginContext<ITestPlugin> p) => p.Context.Assemblies)
+                .Single((Assembly a) => a.GetName().Name == "CrossPluginB");
             holder.WidgetType = pluginBAssembly.GetType("PluginBWidget", throwOnError: true)!;
 
             RouteEndpoint pluginAPageEndpoint = dataSource.Endpoints
                 .OfType<RouteEndpoint>()
-                .Single(e => e.RoutePattern.RawText == "/plugin-a/composite");
+                .Single((RouteEndpoint e) => e.RoutePattern.RawText == "/plugin-a/composite");
 
             (Int32 statusCode, String html) = await RenderEndpointAsync(app.Services, pluginAPageEndpoint, "/plugin-a/composite");
 

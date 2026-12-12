@@ -8,7 +8,7 @@ ASP.NET Core integration for [Mauren.Extensions.Plugins](../../README.md). Plugi
 dotnet add package Mauren.Extensions.Plugins.Endpoints
 ```
 
-## Usage
+## Minimal API Endpoints
 
 ```csharp
 builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration);
@@ -24,7 +24,7 @@ Plugins loaded before `MapPluginEndpoints<TContract>` is called are picked up au
 
 ### Endpoint conventions and route groups
 
-`MapPluginEndpoints<TContract>` returns a `PluginEndpointConventionBuilder` implementing `IEndpointConventionBuilder`, so standard ASP.NET Core endpoint conventions can be chained fluently and apply across all plugin endpoints (Minimal APIs and Razor components):
+`MapPluginEndpoints<TContract>` returns a `PluginEndpointConventionBuilder` implementing `IEndpointConventionBuilder`, so standard ASP.NET Core endpoint conventions can be chained fluently and apply across all plugin Minimal API endpoints:
 
 ```csharp
 app.MapPluginEndpoints<IMyPlugin>()
@@ -41,7 +41,7 @@ app.MapGroup("/plugins")
     .MapPluginEndpoints<IMyPlugin>();
 ```
 
-## Default plugin convention
+### Default plugin convention
 
 By default, endpoints are discovered from any concrete (non-abstract) class in a plugin's loaded assemblies whose name ends with `Startup` (case-insensitive) and that exposes a public `MapEndpoints(IEndpointRouteBuilder)` method. The method may be static or an instance method; instances are created via `ActivatorUtilities` using the plugin's `IServiceProvider`.
 
@@ -60,27 +60,51 @@ public class Startup
 
 ## Dynamic Razor Components (Blazor)
 
-To dynamically discover and route Razor components (`@page`) bundled inside plugins, call `AddRazorComponents<TRootComponent>()` on `PluginEndpointOptions`, specifying the host application's root Razor component (for example, `App`):
+Plugin Razor component registration mirrors ASP.NET Core's `AddRazorComponents` / `MapRazorComponents` pattern:
+
+- Register plugin component DI services with `builder.Services.AddPluginRazorComponents<TContract>()`.
+- Map routable plugin `@page` components with `app.MapPluginRazorComponents<TContract, TRootComponent>()`, specifying the host application's root Razor component (for example, `App`).
 
 ```csharp
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration);
-builder.Services.AddPluginEndpoints<IMyPlugin>(options =>
-{
-    options.AddRazorComponents<App>(components =>
-    {
-        components.AddInteractiveServerRenderMode();
-    });
-});
+builder.Services.AddPluginRazorComponents<IMyPlugin>();
 
 var app = builder.Build();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
-app.MapPluginEndpoints<IMyPlugin>();
+app.MapPluginRazorComponents<IMyPlugin, App>()
+    .AddInteractiveServerRenderMode();
+```
+
+`AddPluginRazorComponents<TContract>` and `MapPluginRazorComponents<TContract, TRootComponent>` are completely independent of `AddPluginEndpoints<TContract>` / `MapPluginEndpoints<TContract>`:
+
+- A Blazor-only host can register only `AddPluginRazorComponents<IMyPlugin>()` + `MapPluginRazorComponents<IMyPlugin, App>()`.
+- A host that only renders non-routable plugin child components (widgets) via `<DynamicComponent>` only needs `builder.Services.AddPluginRazorComponents<IMyPlugin>()`.
+- A host using both Minimal APIs and Razor components can apply separate route groups and conventions to each:
+
+```csharp
+app.MapGroup("/api")
+    .RequireAuthorization("ApiPolicy")
+    .MapPluginEndpoints<IMyPlugin>();
+
+app.MapPluginRazorComponents<IMyPlugin, App>()
+    .AddInteractiveServerRenderMode()
+    .RequireAuthorization("UiPolicy");
+```
+
+`MapPluginRazorComponents<TContract, TRootComponent>` returns a `PluginRazorComponentsEndpointConventionBuilder` implementing `IEndpointConventionBuilder`, so `.AddInteractiveServerRenderMode()`, `.RequireAuthorization(...)`, `.RequireCors(...)`, `app.MapGroup(...)`, and other standard conventions all chain fluently. For additional `RazorComponentsEndpointConventionBuilder` extensions (such as WebAssembly render mode), pass the optional `configure` callback:
+
+```csharp
+app.MapPluginRazorComponents<IMyPlugin, App>(components =>
+{
+    components.AddInteractiveWebAssemblyRenderMode();
+})
+.AddInteractiveServerRenderMode();
 ```
 
 A plugin simply includes public Razor components decorated with `@page` (i.e., `[RouteAttribute]`):
@@ -95,13 +119,12 @@ A plugin simply includes public Razor components decorated with `@page` (i.e., `
 How Razor component discovery works:
 
 - Scans each assembly in the plugin's `AssemblyLoadContext` for public, non-abstract `IComponent` classes decorated with `[RouteAttribute]`.
-- Maps those assemblies inside `TRootComponent` using `MapRazorComponents<TRootComponent>().AddAdditionalAssemblies(...)` and applies the optional `configure` convention callback (such as `.AddInteractiveServerRenderMode()` or `.RequireAuthorization()`).
+- Maps those assemblies inside `TRootComponent` using `MapRazorComponents<TRootComponent>().AddAdditionalAssemblies(...)` and applies any configured render modes or `RazorComponentsEndpointConventionBuilder` callbacks.
 - Filters the generated endpoints via `ComponentTypeMetadata` so only plugin-owned component endpoints are added (host pages are not duplicated).
-- Runs alongside `EndpointRegistrationStrategy`, so a single plugin can expose both Minimal APIs and Razor components.
 
 ### Blazor `<Router>` integration (Interactive Server navigation)
 
-While SSR and Enhanced Navigation match plugin `@page` routes directly via ASP.NET Core endpoint routing, in-circuit Interactive Server navigation uses Blazor's `<Router>`. When `AddRazorComponents<TRootComponent>()` is enabled, `IPluginComponentAssemblies` is registered in the host container and aggregates routable plugin assemblies across all configured plugin contracts.
+While SSR and Enhanced Navigation match plugin `@page` routes directly via ASP.NET Core endpoint routing, in-circuit Interactive Server navigation uses Blazor's `<Router>`. Calling `AddPluginRazorComponents<TContract>()` registers `IPluginComponentAssemblies` in the host container and aggregates routable plugin assemblies across all configured plugin contracts.
 
 Inject `IPluginComponentAssemblies` into your host's `Routes.razor` and pass `Assemblies` to `<Router AdditionalAssemblies="...">`:
 
@@ -132,7 +155,7 @@ Inject `IPluginComponentAssemblies` into your host's `Routes.razor` and pass `As
 
 ### Interactive Server and child component DI scoping
 
-In addition to per-request scoping on plugin HTTP endpoints, `@inject` property activation for Razor components is assembly-aware:
+In addition to per-request scoping on plugin HTTP endpoints, `@inject` property activation for Razor components is assembly-aware when `AddPluginRazorComponents<TContract>()` is registered:
 
 - **Interactive Server circuits (`/_blazor`):** A plugin `AsyncServiceScope` is lazily created per plugin and bound to the host circuit's DI scope, so multiple components from the same plugin share circuit-scoped plugin services. Cached plugin scopes are proactively evicted and disposed immediately when a plugin unloads—even while circuits remain open—as well as when the circuit disconnects.
 - **Host-rendered plugin child components (widgets):** Non-routable plugin components rendered inside host pages (for example, via `<DynamicComponent>`) automatically resolve their `@inject` properties from a composite host/plugin scope tied to the host's request or circuit scope.
@@ -184,12 +207,14 @@ builder.Services.AddPluginEndpoints<IMyPlugin>(options =>
 });
 ```
 
-## Options
+## Registration API Summary
 
-| Option / Method | Default | Description |
+| Method | Target | Description |
 | --- | --- | --- |
-| `EndpointRegistrationStrategy` | Built-in `Startup` convention | Strategy used to discover and map endpoints from plugin types. |
-| `AddRazorComponents<TRootComponent>(configure)` | disabled | Enables dynamic endpoint registration for routable Razor components (`IComponent` with `[RouteAttribute]`) rendered inside the host's `TRootComponent` shell, registers `IPluginComponentAssemblies` for `<Router AdditionalAssemblies>`, and enables composite DI scoping for SSR, Interactive Server circuits, and plugin child components. |
+| `AddPluginEndpoints<TContract>(configureOptions)` | `IServiceCollection` | Registers dynamic Minimal API endpoint discovery for `TContract` plugins (`PluginEndpointOptions.EndpointRegistrationStrategy` defaults to the built-in `Startup` convention). |
+| `MapPluginEndpoints<TContract>()` | `IEndpointRouteBuilder` | Attaches the `TContract` Minimal API endpoint data source and returns a `PluginEndpointConventionBuilder`. |
+| `AddPluginRazorComponents<TContract>()` | `IServiceCollection` | Registers `IPluginComponentAssemblies` for `<Router AdditionalAssemblies>`, composite host/plugin `@inject` scoping (SSR, Interactive Server circuits, and child widgets), and plugin unload scope eviction. |
+| `MapPluginRazorComponents<TContract, TRootComponent>(configure)` | `IEndpointRouteBuilder` | Dynamically maps routable (`@page`) plugin Razor components inside `TRootComponent` and returns a `PluginRazorComponentsEndpointConventionBuilder` (supporting `.AddInteractiveServerRenderMode()`, `MapGroup`, and standard endpoint conventions). |
 
 ## Related packages
 

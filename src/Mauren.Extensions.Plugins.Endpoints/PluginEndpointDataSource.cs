@@ -174,6 +174,27 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     }
 
     /// <summary>
+    /// Re-runs endpoint mapping for all currently loaded plugins so newly added mapper
+    /// configurations (such as render modes chained after mapping) take effect immediately.
+    /// </summary>
+    internal void RemapLoadedPlugins()
+    {
+        IReadOnlyCollection<IPluginContext<TContract>> loadedPlugins = _pluginLoader.Plugins;
+        if (loadedPlugins.Count == 0)
+        {
+            return;
+        }
+
+        foreach (IPluginContext<TContract> pluginContext in loadedPlugins)
+        {
+            // Skip plugins that were unloaded since the snapshot was taken
+            if (_pluginLoader.Plugins.Contains(pluginContext) is false) continue;
+
+            Register(pluginContext);
+        }
+    }
+
+    /// <summary>
     /// Appends <paramref name="convention"/> to <paramref name="conventions"/> and rebuilds the
     /// active endpoint snapshot if any plugins are already registered.
     /// </summary>

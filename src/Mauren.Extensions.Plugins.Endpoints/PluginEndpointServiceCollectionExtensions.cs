@@ -43,17 +43,6 @@ public static class PluginEndpointServiceCollectionExtensions
         // Apply the caller's action to the plugin endpoint options instance
         configureOptions?.Invoke(options);
 
-        // Enable composite host/plugin service resolution for @inject properties in plugin Razor components
-        if (options.HasRazorComponents)
-        {
-            services.TryAddSingleton<PluginComponentRegistry>();
-            services.TryAddSingleton<IPluginComponentAssemblies>(serviceProvider =>
-                serviceProvider.GetRequiredService<PluginComponentRegistry>());
-            services.TryAddScoped<PluginComponentScopeCache>();
-            services.TryAddEnumerable(ServiceDescriptor.Singleton<IPluginComponentSource, PluginComponentSource<TContract>>());
-            PluginComponentPropertyActivator.Register(services);
-        }
-
         // Try to add the plugin endpoint data source as a singleton service
         services.TryAddSingleton<PluginEndpointDataSource<TContract>>((IServiceProvider serviceProvider) =>
         {
@@ -68,7 +57,6 @@ public static class PluginEndpointServiceCollectionExtensions
             List<IPluginEndpointMapper> mappers =
             [
                 new TypeEndpointRegistrationMapper(endpointRegistrationStrategy),
-                .. options.AdditionalMappers,
             ];
 
             return new PluginEndpointDataSource<TContract>(logger, pluginLoader, serviceProvider, mappers);
