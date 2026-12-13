@@ -1,9 +1,9 @@
-﻿using Mauren.Extensions.Plugins.Test.Infrastructure;
+﻿using Mauren.Extensions.Plugins.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 
-namespace Mauren.Extensions.Plugins.Test;
+namespace Mauren.Extensions.Plugins.Tests;
 
 [TestClass]
 public sealed class HostedServiceManagerTests
@@ -14,7 +14,7 @@ public sealed class HostedServiceManagerTests
         using System.Threading.Tasks;
         using Microsoft.Extensions.DependencyInjection;
         using Microsoft.Extensions.Hosting;
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class WorkerPlugin : ITestPlugin
         {
@@ -59,7 +59,7 @@ public sealed class HostedServiceManagerTests
         using System.Threading.Tasks;
         using Microsoft.Extensions.DependencyInjection;
         using Microsoft.Extensions.Hosting;
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class TokenObserverPlugin : ITestPlugin
         {
@@ -251,7 +251,7 @@ public sealed class HostedServiceManagerTests
             using System.Threading.Tasks;
             using Microsoft.Extensions.DependencyInjection;
             using Microsoft.Extensions.Hosting;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class MultiWorkerPlugin : ITestPlugin
             {
@@ -371,6 +371,200 @@ public sealed class HostedServiceManagerTests
         List<String> events = recorder.Events.ToList();
         Assert.AreEqual(1, events.Count(e => e == "LinkedTokenCallbackFired"));
         CollectionAssert.Contains(events, "StopObservedCancelled:True");
+    }
+
+    [TestMethod]
+    public async Task FailingHostedService_StartThrows_StopAsyncIsNotCalledOnUnload()
+    {
+        const String failingStartSource = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using Microsoft.Extensions.Hosting;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class FailingStartPlugin : ITestPlugin
+            {
+                public string Name => "FailingStart";
+            }
+
+            public sealed class FailingStartWorker(TestEventRecorder recorder) : IHostedService
+            {
+                public Task StartAsync(CancellationToken cancellationToken)
+                {
+                    recorder.Record("FailingStartCalled");
+                    throw new InvalidOperationException("Start boom");
+                }
+
+                public Task StopAsync(CancellationToken cancellationToken)
+                {
+                    recorder.Record("FailingStopCalled");
+                    return Task.CompletedTask;
+                }
+            }
+
+            public sealed class FailingStartStartup
+            {
+                public void ConfigureServices(IServiceCollection services)
+                {
+                    services.AddHostedService<FailingStartWorker>();
+                }
+            }
+            """;
+
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(failingStartSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using IHost host = CreateHost(recorder);
+
+        await host.StartAsync();
+        try
+        {
+            IPluginLoader<ITestPlugin> loader = host.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+            await loader.UnloadAsync(id);
+
+            List<String> events = recorder.Events.ToList();
+            CollectionAssert.Contains(events, "FailingStartCalled");
+            CollectionAssert.DoesNotContain(events, "FailingStopCalled");
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task StopAsync_RespectsHostOptionsShutdownTimeout()
+    {
+        const String waitingStopSource = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using Microsoft.Extensions.Hosting;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class WaitingStopPlugin : ITestPlugin
+            {
+                public string Name => "WaitingStop";
+            }
+
+            public sealed class WaitingStopWorker(TestEventRecorder recorder) : IHostedService
+            {
+                public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+                public async Task StopAsync(CancellationToken cancellationToken)
+                {
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        recorder.Record("StopTokenCanceled");
+                    }
+                }
+            }
+
+            public sealed class WaitingStopStartup
+            {
+                public void ConfigureServices(IServiceCollection services)
+                {
+                    services.AddHostedService<WaitingStopWorker>();
+                }
+            }
+            """;
+
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(waitingStopSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using IHost host = CreateHost(
+            recorder,
+            services => services.Configure<HostOptions>(options =>
+            {
+                options.ShutdownTimeout = TimeSpan.FromMilliseconds(150);
+            }));
+
+        await host.StartAsync();
+
+        IPluginLoader<ITestPlugin> loader = host.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        System.Diagnostics.Stopwatch stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        await host.StopAsync();
+        stopwatch.Stop();
+
+        CollectionAssert.Contains(recorder.Events.ToList(), "StopTokenCanceled");
+        Assert.IsLessThan(TimeSpan.FromSeconds(2), stopwatch.Elapsed,
+            "StopAsync should honor the configured HostOptions.ShutdownTimeout instead of the hardcoded 5-second timeout.");
+    }
+
+    [TestMethod]
+    public async Task StopAsync_RespectsCallerCancellationToken()
+    {
+        const String waitingStopSource = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using Microsoft.Extensions.Hosting;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class CallerCancelPlugin : ITestPlugin
+            {
+                public string Name => "CallerCancel";
+            }
+
+            public sealed class CallerCancelWorker(TestEventRecorder recorder) : IHostedService
+            {
+                public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+                public async Task StopAsync(CancellationToken cancellationToken)
+                {
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        recorder.Record("CallerStopCanceled");
+                    }
+                }
+            }
+
+            public sealed class CallerCancelStartup
+            {
+                public void ConfigureServices(IServiceCollection services)
+                {
+                    services.AddHostedService<CallerCancelWorker>();
+                }
+            }
+            """;
+
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(waitingStopSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using IHost host = CreateHost(
+            recorder,
+            services => services.Configure<HostOptions>(options =>
+            {
+                options.ShutdownTimeout = TimeSpan.FromSeconds(30);
+            }));
+
+        await host.StartAsync();
+
+        IPluginLoader<ITestPlugin> loader = host.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        using CancellationTokenSource stopCts = new(TimeSpan.FromMilliseconds(150));
+        await host.StopAsync(stopCts.Token);
+
+        CollectionAssert.Contains(recorder.Events.ToList(), "CallerStopCanceled");
     }
 
     private sealed class HostDefinedHostedService(TestEventRecorder recorder) : IHostedService

@@ -58,7 +58,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// <summary>
     /// The currently registered base (pre-convention) endpoints grouped by plugin context identifier.
     /// </summary>
-    private readonly Dictionary<String, IReadOnlyList<Endpoint>> _pluginEndpoints;
+    private readonly Dictionary<String, PluginEntry> _pluginEndpoints;
 
     /// <summary>
     /// The flattened immutable snapshot of all active plugin endpoints.
@@ -84,6 +84,11 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// The current change token signaling ASP.NET Core routing when endpoints change.
     /// </summary>
     private CancellationChangeToken _changeToken;
+
+    /// <summary>
+    /// Indicates whether this data source has been disposed.
+    /// </summary>
+    private Boolean _disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PluginEndpointDataSource{TContract}"/> class
@@ -115,11 +120,12 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         _endpointMappers = endpointMappers;
 
         _lock = new();
-        _pluginEndpoints = new();
+        _pluginEndpoints = [];
 
         _endpoints = [];
         _changeTokenSource = new();
         _changeToken = new(_changeTokenSource.Token);
+        _disposed = false;
 
         _subscription = _pluginLoader.Subscribe(this);
 
@@ -143,6 +149,15 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
             {
                 return _endpoints;
             }
+        }
+    }
+
+    /// <inheritdoc/>
+    public override IChangeToken GetChangeToken()
+    {
+        lock (_lock)
+        {
+            return _changeToken;
         }
     }
 
@@ -194,6 +209,41 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         }
     }
 
+    /// <inheritdoc/>
+    ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
+    {
+        // Mapping endpoints is synchronous, CPU-bound work
+        Register(plugin);
+        return ValueTask.CompletedTask;
+    }
+
+    /// <inheritdoc/>
+    async ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> plugin,
+        CancellationToken cancellationToken)
+    {
+        PluginRequestGate? gate = Unregister(plugin);
+        if (gate is not null)
+        {
+            await gate.DrainAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            if (_disposed) return;
+
+            _disposed = true;
+            _pluginEndpoints.Clear();
+            _endpoints = [];
+            _changeTokenSource.Dispose();
+        }
+
+        _subscription.Dispose();
+    }
+
     /// <summary>
     /// Appends <paramref name="convention"/> to <paramref name="conventions"/> and rebuilds the
     /// active endpoint snapshot if any plugins are already registered.
@@ -212,6 +262,8 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
 
         lock (_lock)
         {
+            if (_disposed) return;
+
             conventions.Add(convention);
 
             // Only rebuild and signal routing if plugins are already loaded;
@@ -238,30 +290,6 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         }
     }
 
-    /// <inheritdoc/>
-    public override IChangeToken GetChangeToken()
-    {
-        lock (_lock)
-        {
-            return _changeToken;
-        }
-    }
-
-    /// <inheritdoc/>
-    ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
-    {
-        // Mapping endpoints is synchronous, CPU-bound work
-        Register(plugin);
-        return ValueTask.CompletedTask;
-    }
-
-    /// <inheritdoc/>
-    ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
-    {
-        Unregister(plugin);
-        return ValueTask.CompletedTask;
-    }
-
     /// <summary>
     /// Discovers, wraps, and registers all endpoints contributed by <paramref name="pluginContext"/>,
     /// notifying routing listeners of the updated endpoint snapshot.
@@ -274,8 +302,9 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     {
         try
         {
+            PluginRequestGate gate = new();
             // Initialize a new endpoint route builder via the plugin context's service provider
-            PluginEndpointRouteBuilder endpointRouteBuilder = new(pluginContext.Provider);
+            PluginEndpointRouteBuilder endpointRouteBuilder = new(pluginContext.Provider, gate);
             IReadOnlyList<Assembly> assemblies = pluginContext.Context.Assemblies.ToList();
 
             foreach (IPluginEndpointMapper endpointMapper in _endpointMappers)
@@ -291,12 +320,17 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
             }
 
             CancellationTokenSource cancellationTokenSource;
+
             lock (_lock)
             {
-                Boolean hadPrevious = _pluginEndpoints.TryGetValue(pluginContext.Id, out IReadOnlyList<Endpoint>? previousEndpoints);
+                if (_disposed)
+                {
+                    return;
+                }
 
+                Boolean hadPrevious = _pluginEndpoints.TryGetValue(pluginContext.Id, out PluginEntry? previousEntry);
                 // Store the built endpoints under the plugin context's ID
-                _pluginEndpoints[pluginContext.Id] = endpoints;
+                _pluginEndpoints[pluginContext.Id] = new PluginEntry(endpoints, gate);
 
                 try
                 {
@@ -306,9 +340,9 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
                 catch
                 {
                     // Roll back so a failing convention does not leave broken endpoints in the registry
-                    if (hadPrevious && previousEndpoints is not null)
+                    if (hadPrevious && previousEntry is not null)
                     {
-                        _pluginEndpoints[pluginContext.Id] = previousEndpoints;
+                        _pluginEndpoints[pluginContext.Id] = previousEntry;
                     }
                     else
                     {
@@ -347,15 +381,26 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// <param name="pluginContext">
     /// The <see cref="IPluginContext{TContract}"/> whose endpoints should be unregistered.
     /// </param>
-    private void Unregister(IPluginContext<TContract> pluginContext)
+    ///
+    /// <returns>
+    /// The <see cref="PluginRequestGate"/> for the removed plugin, or <see langword="null"/> if none was registered.
+    /// </returns>
+    private PluginRequestGate? Unregister(IPluginContext<TContract> pluginContext)
     {
+        PluginRequestGate? gate = null;
         CancellationTokenSource? cancellationTokenSource = null;
 
         lock (_lock)
         {
-            // If the plugin context was removed by ID successfully
-            if (_pluginEndpoints.Remove(pluginContext.Id))
+            if (_disposed)
             {
+                return null;
+            }
+
+            // If the plugin context was removed by ID successfully
+            if (_pluginEndpoints.Remove(pluginContext.Id, out PluginEntry? entry))
+            {
+                gate = entry.Gate;
                 // Swap the active change token and return the old cancellation token source
                 cancellationTokenSource = RebuildAndSwapTokenLocked();
             }
@@ -373,6 +418,8 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
                 _logger.Log(LogLevel.Information, "Unregistered endpoints for plugin {id}", pluginContext.Id);
             }
         }
+
+        return gate;
     }
 
     /// <summary>
@@ -387,7 +434,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     {
         // Flatten all currently loaded plugins' endpoints into a fresh immutable snapshot
         IReadOnlyList<Endpoint> builtEndpoints = _pluginEndpoints.Values
-            .SelectMany((IReadOnlyList<Endpoint> list) => list)
+            .SelectMany(entry => entry.Endpoints)
             .Select(ApplyConventionsLocked)
             .ToList()
             .AsReadOnly();
@@ -397,9 +444,9 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         // Swap the token before cancelling the old one so listeners immediately see the new token
         CancellationTokenSource changeTokenSource = _changeTokenSource;
         // Initialize a new token source
-        _changeTokenSource = new();
+        _changeTokenSource = new CancellationTokenSource();
         // Replace the change token
-        _changeToken = new(_changeTokenSource.Token);
+        _changeToken = new CancellationChangeToken(_changeTokenSource.Token);
         // Return the old change token source
         return changeTokenSource;
     }
@@ -459,18 +506,18 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         return builder.Build();
     }
 
-    /// <inheritdoc/>
-    public void Dispose()
-    {
-        _subscription.Dispose();
-
-        lock (_lock)
-        {
-            _pluginEndpoints.Clear();
-            _endpoints = [];
-            _changeTokenSource.Dispose();
-        }
-    }
+    /// <summary>
+    /// Tracks the registered base endpoints and request drain gate for a single loaded plugin.
+    /// </summary>
+    ///
+    /// <param name="Endpoints">
+    /// The pre-convention endpoints contributed by the plugin.
+    /// </param>
+    ///
+    /// <param name="Gate">
+    /// The <see cref="PluginRequestGate"/> coordinating in-flight request draining on unload.
+    /// </param>
+    private sealed record PluginEntry(IReadOnlyList<Endpoint> Endpoints, PluginRequestGate Gate);
 }
 
 /// <summary>

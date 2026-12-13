@@ -8,6 +8,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Options;
 
 namespace Mauren.Extensions.Plugins.Hosting;
 
@@ -27,6 +28,11 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     /// The <see cref="ILogger{TCategoryName}"/> used to record operation logs.
     /// </summary>
     private readonly ILogger<HostedServiceManager<TContract>> _logger;
+
+    /// <summary>
+    /// The timeout applied when stopping plugin hosted services.
+    /// </summary>
+    private readonly TimeSpan _shutdownTimeout;
 
     /// <summary>
     /// The host application's lifetime.
@@ -65,12 +71,17 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     /// <param name="hostApplicationLifetime">
     /// The host application lifetime used to coordinate graceful shutdowns.
     /// </param>
+    ///
+    /// <param name="hostOptions">
+    /// Optional host options supplying <see cref="HostOptions.ShutdownTimeout"/>.
+    /// </param>
     public HostedServiceManager(ILogger<HostedServiceManager<TContract>> logger, IPluginLoader<TContract> pluginLoader,
-        IHostApplicationLifetime hostApplicationLifetime)
+        IHostApplicationLifetime hostApplicationLifetime, IOptions<HostOptions>? hostOptions = null)
     {
         _logger = logger;
         _pluginLoader = pluginLoader;
         _hostApplicationLifetime = hostApplicationLifetime;
+        _shutdownTimeout = hostOptions?.Value.ShutdownTimeout ?? TimeSpan.FromSeconds(5);
 
         _runningHostedServices = new();
     }
@@ -92,7 +103,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
             // Skip plugins that were unloaded since the snapshot was taken
             if (_pluginLoader.Plugins.Contains(pluginContext) is false) continue;
 
-            await RunAsync(pluginContext).ConfigureAwait(false);
+            await RunAsync(pluginContext, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -104,7 +115,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
         Interlocked.Exchange(ref _subscription, null)?.Dispose();
 
         // Ensure all running plugin services stop gracefully when the host application stops
-        await StopAllAsync().ConfigureAwait(false);
+        await StopAllAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -124,14 +135,14 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     /// <inheritdoc/>
     ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
     {
-        return new ValueTask(RunAsync(plugin));
+        return new ValueTask(RunAsync(plugin, cancellationToken));
     }
 
     /// <inheritdoc/>
     ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
     {
         // The loader waits for this to complete before disposing the plugin's service provider
-        return new ValueTask(StopPluginAsync(plugin.Id));
+        return new ValueTask(StopPluginAsync(plugin.Id, cancellationToken));
     }
 
     /// <summary>
@@ -143,10 +154,14 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     /// The loaded <see cref="IPluginContext{TContract}"/> whose plugin-defined hosted services should be started.
     /// </param>
     ///
+    /// <param name="cancellationToken">
+    /// A token used to observe startup cancellation requests.
+    /// </param>
+    ///
     /// <returns>
     /// A <see cref="Task"/> that represents the asynchronous run operation.
     /// </returns>
-    private async Task RunAsync(IPluginContext<TContract> pluginContext)
+    private async Task RunAsync(IPluginContext<TContract> pluginContext, CancellationToken cancellationToken)
     {
         try
         {
@@ -185,18 +200,25 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
                 return;
             }
 
+            List<IHostedService> startedServices = [];
             Boolean promoted = false;
             try
             {
+                // Create a linked CTS from the host cancellation token
+                using CancellationTokenSource startTokenSource =
+                    CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, cancellationToken);
+                
                 // Iterate over the collection of hosted services
                 foreach (IHostedService hostedService in hostedServices)
                 {
-                    if (stoppingToken.IsCancellationRequested) break;
+                    if (startTokenSource.IsCancellationRequested) break;
 
                     try
                     {
                         // Start the hosted service and provide the per-plugin stopping cancellation token
                         await hostedService.StartAsync(stoppingToken).ConfigureAwait(false);
+                        // Add the hosted service that was started to the list of started services
+                        startedServices.Add(hostedService);
                     }
                     catch (Exception exception)
                     {
@@ -209,7 +231,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
                     }
                 }
 
-                PluginHostedServicesEntry active = new(hostedServices, stoppingTokenSource);
+                PluginHostedServicesEntry active = new(startedServices, stoppingTokenSource);
                 // Replace the reservation with the started hosted services
                 if (_runningHostedServices.TryUpdate(pluginContext.Id, active, reservation))
                 {
@@ -218,7 +240,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
                 else
                 {
                     // The plugin was unloaded while its services were starting; stop them and release the CTS
-                    await StopEntryAsync(pluginContext.Id, active).ConfigureAwait(false);
+                    await StopEntryAsync(pluginContext.Id, active, cancellationToken).ConfigureAwait(false);
                     promoted = true;
                 }
             }
@@ -251,10 +273,14 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     /// The identifier of the plugin to stop.
     /// </param>
     ///
+    /// <param name="cancellationToken">
+    /// A token used to observe shutdown cancellation requests.
+    /// </param>
+    ///
     /// <returns>
     /// A <see cref="Task"/> that represents the asynchronous stop operation.
     /// </returns>
-    private async Task StopPluginAsync(String pluginId)
+    private async Task StopPluginAsync(String pluginId, CancellationToken cancellationToken)
     {
         // Try to remove the hosted services from the registry under the plugin context's id
         if (!_runningHostedServices.TryRemove(pluginId, out PluginHostedServicesEntry? entry))
@@ -268,7 +294,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
             return;
         }
 
-        await StopEntryAsync(pluginId, entry).ConfigureAwait(false);
+        await StopEntryAsync(pluginId, entry, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -285,15 +311,19 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     /// and linked stopping token source.
     /// </param>
     ///
+    /// <param name="cancellationToken">
+    /// A token used to observe shutdown cancellation requests.
+    /// </param>
+    ///
     /// <returns>
     /// A <see cref="Task"/> that represents the asynchronous stop operation.
     /// </returns>
-    private async Task StopEntryAsync(String pluginId, PluginHostedServicesEntry entry)
+    private async Task StopEntryAsync(String pluginId, PluginHostedServicesEntry entry, CancellationToken cancellationToken)
     {
         try
         {
             entry.Cancel();
-            await StopHostedServicesAsync(pluginId, entry.Services).ConfigureAwait(false);
+            await StopHostedServicesAsync(pluginId, entry.Services, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -313,26 +343,32 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     /// The hosted services to stop.
     /// </param>
     ///
+    /// <param name="cancellationToken">
+    /// A token used to observe shutdown cancellation requests.
+    /// </param>
+    ///
     /// <returns>
     /// A <see cref="Task"/> that represents the asynchronous stop operation.
     /// </returns>
-    private async Task StopHostedServicesAsync(String pluginId, IEnumerable<IHostedService> hostedServices)
+    private async Task StopHostedServicesAsync(String pluginId, IReadOnlyList<IHostedService> hostedServices, CancellationToken cancellationToken)
     {
         // Nothing to do (and nothing to log) for an empty reservation
-        if (hostedServices.Any() is false) return;
+        if (hostedServices.Count == 0) return;
 
         if (_logger.IsEnabled(LogLevel.Information))
-            _logger.Log(LogLevel.Information, "Stopping {count} hosted services for plugin {id}", hostedServices.Count(), pluginId);
+            _logger.Log(LogLevel.Information, "Stopping {count} hosted services for plugin {id}", hostedServices.Count, pluginId);
 
-        IEnumerable<Task> stopHostedServiceTasks = hostedServices.Select(async (IHostedService hostedService) =>
+        IEnumerable<Task> stopHostedServiceTasks = hostedServices.Select(async hostedService =>
         {
             try
             {
-                // Provide a bounded timeout cancellation token source for standard graceful shutdowns
-                using var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                // Bound shutdown to the configured host ShutdownTimeout and caller cancellation token
+                using CancellationTokenSource timeoutSource = new(_shutdownTimeout);
+                using CancellationTokenSource linkedSource =
+                    CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
 
                 // Stop the hosted service
-                await hostedService.StopAsync(cancellationTokenSource.Token).ConfigureAwait(false);
+                await hostedService.StopAsync(linkedSource.Token).ConfigureAwait(false);
             }
             catch (Exception exception)
             {
@@ -342,7 +378,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
         });
 
         // Wait for all hosted services to stop
-        await Task.WhenAll(stopHostedServiceTasks);
+        await Task.WhenAll(stopHostedServiceTasks).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -350,13 +386,18 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     /// across all loaded plugins during a host application shutdown sequence.
     /// </summary>
     ///
+    /// <param name="cancellationToken">
+    /// A token used to observe shutdown cancellation requests.
+    /// </param>
+    ///
     /// <returns>
     /// A <see cref="Task"/> that represents the asynchronous stop operation.
     /// </returns>
-    private async Task StopAllAsync()
+    private async Task StopAllAsync(CancellationToken cancellationToken)
     {
         // Get a collection of all hosted service shutdown tasks
-        IEnumerable<Task> stopHostedServiceTasks = _runningHostedServices.Keys.Select(StopPluginAsync);
+        IEnumerable<Task> stopHostedServiceTasks = _runningHostedServices.Keys
+            .Select(pluginId => StopPluginAsync(pluginId, cancellationToken));
 
         // Wait for all hosted services to stop
         await Task.WhenAll(stopHostedServiceTasks).ConfigureAwait(false);

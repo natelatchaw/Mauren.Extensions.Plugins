@@ -291,26 +291,6 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     }
 
     /// <summary>
-    /// Removes assembly-to-provider mappings owned by <paramref name="entry"/>.
-    /// Must be called while holding <see cref="_lock"/>.
-    /// </summary>
-    ///
-    /// <param name="entry">
-    /// The plugin registration whose assemblies should be removed from <see cref="_assemblyProviders"/>.
-    /// </param>
-    private void RemoveAssembliesLocked(PluginEntry entry)
-    {
-        foreach (Assembly assembly in entry.AllAssemblies)
-        {
-            if (_assemblyProviders.TryGetValue(assembly, out IServiceProvider? current) &&
-                ReferenceEquals(current, entry.Provider))
-            {
-                _assemblyProviders.Remove(assembly);
-            }
-        }
-    }
-
-    /// <summary>
     /// Registers a live <see cref="PluginComponentScopeCache"/> so cached scopes for unloading
     /// plugins can be evicted immediately.
     /// </summary>
@@ -342,6 +322,26 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
         lock (_lock)
         {
             _scopeCaches.Remove(scopeCache);
+        }
+    }
+
+    /// <summary>
+    /// Removes assembly-to-provider mappings owned by <paramref name="entry"/>.
+    /// Must be called while holding <see cref="_lock"/>.
+    /// </summary>
+    ///
+    /// <param name="entry">
+    /// The plugin registration whose assemblies should be removed from <see cref="_assemblyProviders"/>.
+    /// </param>
+    private void RemoveAssembliesLocked(PluginEntry entry)
+    {
+        foreach (Assembly assembly in entry.AllAssemblies)
+        {
+            if (_assemblyProviders.TryGetValue(assembly, out IServiceProvider? current) &&
+                ReferenceEquals(current, entry.Provider))
+            {
+                _assemblyProviders.Remove(assembly);
+            }
         }
     }
 

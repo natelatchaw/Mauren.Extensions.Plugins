@@ -1,5 +1,4 @@
 ﻿using Mauren.Extensions.Plugins.Endpoints;
-using Mauren.Extensions.Plugins.Test.Infrastructure;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -13,8 +12,9 @@ using Microsoft.Extensions.FileProviders;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text;
+using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
-namespace Mauren.Extensions.Plugins.Test;
+namespace Mauren.Extensions.Plugins.Tests;
 
 [TestClass]
 public sealed class PluginRazorComponentsTests
@@ -25,7 +25,7 @@ public sealed class PluginRazorComponentsTests
         using Microsoft.AspNetCore.Components.Rendering;
         using Microsoft.AspNetCore.Routing;
         using Microsoft.Extensions.DependencyInjection;
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class BlazorPlugin : ITestPlugin
         {
@@ -262,7 +262,7 @@ public sealed class PluginRazorComponentsTests
             using Microsoft.AspNetCore.Components;
             using Microsoft.AspNetCore.Components.Rendering;
             using Microsoft.AspNetCore.Components.Web;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class InteractiveServerPlugin : ITestPlugin
             {
@@ -454,7 +454,7 @@ public sealed class PluginRazorComponentsTests
     public async Task MapPluginRazorComponents_PluginWithoutRoutableComponents_MapsNoRazorEndpointsAndDoesNotFail()
     {
         const String nonRazorPluginSource = """
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class PlainPlugin : ITestPlugin
             {
@@ -482,7 +482,7 @@ public sealed class PluginRazorComponentsTests
     {
         const String nonRoutablePluginSource = """
             using Microsoft.AspNetCore.Components;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class WidgetOnlyPlugin : ITestPlugin
             {
@@ -568,7 +568,7 @@ public sealed class PluginRazorComponentsTests
     {
         const String secondaryRoutableSource = """
             using Microsoft.AspNetCore.Components;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class SecondaryBlazorPlugin : ISecondaryTestPlugin
             {
@@ -629,7 +629,7 @@ public sealed class PluginRazorComponentsTests
             using System.Threading.Tasks;
             using Microsoft.AspNetCore.Components;
             using Microsoft.Extensions.DependencyInjection;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class CircuitPlugin : ITestPlugin
             {
@@ -753,7 +753,7 @@ public sealed class PluginRazorComponentsTests
             using System.Threading.Tasks;
             using Microsoft.AspNetCore.Components;
             using Microsoft.Extensions.DependencyInjection;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class EvictablePluginA : ITestPlugin
             {
@@ -789,7 +789,7 @@ public sealed class PluginRazorComponentsTests
             using System.Threading.Tasks;
             using Microsoft.AspNetCore.Components;
             using Microsoft.Extensions.DependencyInjection;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class EvictablePluginB : ITestPlugin
             {
@@ -877,7 +877,7 @@ public sealed class PluginRazorComponentsTests
             using Microsoft.AspNetCore.Components;
             using Microsoft.AspNetCore.Components.Rendering;
             using Microsoft.Extensions.DependencyInjection;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class WidgetPlugin : ITestPlugin
             {
@@ -968,7 +968,7 @@ public sealed class PluginRazorComponentsTests
             using Microsoft.AspNetCore.Components;
             using Microsoft.AspNetCore.Components.Rendering;
             using Microsoft.Extensions.DependencyInjection;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class PluginA : ITestPlugin
             {
@@ -1015,7 +1015,7 @@ public sealed class PluginRazorComponentsTests
             using Microsoft.AspNetCore.Components;
             using Microsoft.AspNetCore.Components.Rendering;
             using Microsoft.Extensions.DependencyInjection;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class PluginB : ITestPlugin
             {

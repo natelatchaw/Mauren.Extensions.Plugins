@@ -25,8 +25,13 @@ internal sealed class PluginLoadContext : PluginLoadContextBase
     /// <see langword="true"/> to enable unloading; otherwise, <see langword="false"/>.
     /// Defaults to <see langword="true"/>.
     /// </param>
-    public PluginLoadContext(String assemblyPath, String? name, Boolean isCollectible = true)
-        : base(assemblyPath, name, isCollectible)
+    ///
+    /// <param name="sharingOptions">
+    /// Optional <see cref="PluginAssemblySharingOptions"/> controlling host assembly sharing.
+    /// </param>
+    public PluginLoadContext(String assemblyPath, String? name, Boolean isCollectible = true,
+        PluginAssemblySharingOptions? sharingOptions = null)
+        : base(assemblyPath, name, isCollectible, sharingOptions)
     {
         ArgumentException.ThrowIfNullOrEmpty(assemblyPath);
     }

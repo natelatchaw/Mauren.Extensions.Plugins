@@ -1,4 +1,4 @@
-﻿using Mauren.Extensions.Plugins.Test.Infrastructure;
+﻿using Mauren.Extensions.Plugins.Tests.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -6,13 +6,13 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Mauren.Extensions.Plugins.Test;
+namespace Mauren.Extensions.Plugins.Tests;
 
 [TestClass]
 public sealed class PluginContainerTests
 {
     private const String MinimalPluginSource = """
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class MinimalPlugin : ITestPlugin
         {
@@ -158,7 +158,7 @@ public sealed class PluginContainerTests
             using Microsoft.Extensions.DependencyInjection;
             using Microsoft.Extensions.DependencyInjection.Extensions;
             using Microsoft.Extensions.Options;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class ConfiguredPlugin(IOptions<SamplePluginSettings> settings, ISharedService shared) : ITestPlugin
             {
@@ -230,7 +230,7 @@ public sealed class PluginContainerTests
     {
         const String modulePluginSource = """
             using Microsoft.Extensions.DependencyInjection;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class ModulePlugin(ISharedService service) : ITestPlugin
             {
@@ -272,6 +272,234 @@ public sealed class PluginContainerTests
         Assert.AreEqual("FromCustomModule", plugin.Name);
     }
 
+    [TestMethod]
+    public async Task ForwardHostService_WhenKeyedRegistrationSharesSameServiceType_DoesNotThrowAndForwardsNonKeyedOnly()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(MinimalPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        HostOnlyService nonKeyed = new("non-keyed");
+        HostOnlyService keyed = new("keyed");
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddSingleton(nonKeyed);
+        services.AddKeyedSingleton("k1", keyed);
+        services.AddPluginLoader<ITestPlugin>(configuration, options =>
+        {
+            options.ForwardHostService<HostOnlyService>();
+        });
+
+        using ServiceProvider hostProvider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = hostProvider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        IServiceProvider pluginProvider = loader.Plugins.Single().Provider;
+
+        Assert.AreSame(nonKeyed, pluginProvider.GetRequiredService<HostOnlyService>());
+        Assert.IsNull(pluginProvider.GetKeyedService<HostOnlyService>("k1"));
+    }
+
+    [TestMethod]
+    public async Task ForwardKeyedHostService_SharesKeyedSingletonWithoutDisposingOnUnload()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(MinimalPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        TrackingHostSingleton keyedSingleton = new();
+        TrackingHostSingleton otherKeyedSingleton = new();
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddKeyedSingleton<ISharedService>("alpha", (_, _) => keyedSingleton);
+        services.AddKeyedSingleton<ISharedService>("beta", (_, _) => otherKeyedSingleton);
+        services.AddPluginLoader<ITestPlugin>(configuration, options =>
+        {
+            options.ForwardKeyedHostService<ISharedService>("alpha");
+        });
+
+        using ServiceProvider hostProvider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = hostProvider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        IServiceProvider pluginProvider = loader.Plugins.Single().Provider;
+
+        Assert.AreSame(keyedSingleton, pluginProvider.GetRequiredKeyedService<ISharedService>("alpha"));
+        Assert.IsNull(pluginProvider.GetKeyedService<ISharedService>("beta"));
+
+        await loader.UnloadAsync(id);
+        Assert.IsFalse(keyedSingleton.IsDisposed);
+    }
+
+    [TestMethod]
+    public async Task ForwardHostService_MultipleSingletons_PreservesAllDistinctInstancesInOrder()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(MinimalPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        HostOnlyService first = new("first");
+        HostOnlyService second = new("second");
+        HostOnlyService third = new("third");
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddSingleton(_ => first);
+        services.AddSingleton(_ => second);
+        services.AddSingleton(_ => third);
+        services.AddPluginLoader<ITestPlugin>(configuration, options =>
+        {
+            options.ForwardHostService<HostOnlyService>();
+        });
+
+        using ServiceProvider hostProvider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = hostProvider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        IServiceProvider pluginProvider = loader.Plugins.Single().Provider;
+
+        String[] values = pluginProvider.GetServices<HostOnlyService>().Select(s => s.Value).ToArray();
+        CollectionAssert.AreEqual(new[] { "first", "second", "third" }, values);
+    }
+
+    [TestMethod]
+    public async Task ForwardHostService_MixedInstanceAndFactorySingletons_DoesNotDuplicateInstances()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(MinimalPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        HostOnlyService fromFactory = new("factory");
+        HostOnlyService fromInstance = new("instance");
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddSingleton(_ => fromFactory);
+        services.AddSingleton(fromInstance);
+        services.AddPluginLoader<ITestPlugin>(configuration, options =>
+        {
+            options.ForwardHostService<HostOnlyService>();
+        });
+
+        using ServiceProvider hostProvider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = hostProvider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        IServiceProvider pluginProvider = loader.Plugins.Single().Provider;
+
+        String[] values = pluginProvider.GetServices<HostOnlyService>().Select(s => s.Value).ToArray();
+        CollectionAssert.AreEqual(new[] { "factory", "instance" }, values);
+    }
+
+    [TestMethod]
+    public async Task ForwardHostService_WhenSingletonFactoryThrows_WarnsAndSkipsWithoutInstantiatingCopy()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(MinimalPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        Int32 factoryCalls = 0;
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddSingleton<HostOnlyService>(_ =>
+        {
+            factoryCalls++;
+            throw new InvalidOperationException("Boom");
+        });
+        services.AddPluginLoader<ITestPlugin>(configuration, options =>
+        {
+            options.ForwardHostService<HostOnlyService>();
+        });
+
+        using ServiceProvider hostProvider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = hostProvider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        IServiceProvider pluginProvider = loader.Plugins.Single().Provider;
+
+        Assert.AreEqual(1, factoryCalls);
+        Assert.IsNull(pluginProvider.GetService<HostOnlyService>());
+        Assert.AreEqual(1, factoryCalls);
+    }
+
+    [TestMethod]
+    public async Task PluginTypeDiscoverer_IgnoresOpenGenericPluginAndStartupTypes()
+    {
+        const String genericPluginSource = """
+            using Microsoft.Extensions.DependencyInjection;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class GenericPlugin<T> : ITestPlugin
+            {
+                public string Name => typeof(T).Name;
+            }
+
+            public sealed class GenericStartup<T>
+            {
+                public void ConfigureServices(IServiceCollection services) { }
+            }
+
+            public sealed class ConcretePlugin : ITestPlugin
+            {
+                public string Name => "Concrete";
+            }
+            """;
+
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(genericPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>(configuration);
+
+        using ServiceProvider hostProvider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = hostProvider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+
+        Assert.AreEqual(1, context.Types.Count());
+        Assert.AreEqual("ConcretePlugin", context.Types.Single().Name);
+    }
+
+    [TestMethod]
+    public async Task StartupConvention_StaticStartupClass_RegistersServicesWithoutConstructor()
+    {
+        const String staticStartupSource = """
+            using Microsoft.Extensions.DependencyInjection;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class StaticStartupPlugin(HostOnlyService svc) : ITestPlugin
+            {
+                public string Name => svc.Value;
+            }
+
+            public static class StaticPluginStartup
+            {
+                public static void ConfigureServices(IServiceCollection services)
+                {
+                    services.AddSingleton(new HostOnlyService("from-static-startup"));
+                }
+            }
+            """;
+
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(staticStartupSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>(configuration);
+
+        using ServiceProvider hostProvider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = hostProvider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+
+        ITestPlugin plugin = (ITestPlugin)context.Provider.GetRequiredService(context.Types.Single());
+        Assert.AreEqual("from-static-startup", plugin.Name);
+    }
+
     private sealed class CustomModuleStrategy : IServiceRegistrationStrategy
     {
         public Predicate<Type> ProvidesServices =>
@@ -287,7 +515,7 @@ public sealed class PluginContainerTests
     private sealed class FakeHostEnvironment : IHostEnvironment
     {
         public String EnvironmentName { get; set; } = "Testing";
-        public String ApplicationName { get; set; } = "Mauren.Extensions.Plugins.Test";
+        public String ApplicationName { get; set; } = "Mauren.Extensions.Plugins.Tests";
         public String ContentRootPath { get; set; } = AppContext.BaseDirectory;
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }

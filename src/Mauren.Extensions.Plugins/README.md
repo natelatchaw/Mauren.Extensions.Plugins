@@ -89,6 +89,45 @@ builder.Services.AddPluginLoader<INativeMediaPlugin>(builder.Configuration, opti
 
 > **Note on unloading & framework caches:** Using `InMemoryPluginLoadContextFactory` or `ShadowCopyPluginLoadContextFactory` allows overwriting or deleting a plugin's original directory on Windows immediately—even if ASP.NET Core / Blazor framework reflection caches or delayed garbage collection keep a collectible `AssemblyLoadContext` alive briefly after `UnloadAsync`. Plugin authors should still dispose timers, detach static event handlers, and cancel background loops on unload so unloaded contexts can be garbage-collected promptly.
 
+## Assembly Sharing Options
+
+Plugin load contexts default to **`PluginAssemblySharingMode.Isolated`**: each plugin loads its own copy of shipped dependencies, while explicitly shared assemblies delegate to `AssemblyLoadContext.Default` (even if the host has not lazily loaded them yet).
+
+Use `PluginAssemblySharingOptions` to declare shared contracts or opt into the legacy `HostFirst` mode:
+
+```csharp
+using Mauren.Extensions.Plugins;
+
+// Isolated (default): keep third-party plugin dependencies isolated,
+// while sharing common abstractions and your plugin contract assembly.
+var isolatedOptions = new PluginAssemblySharingOptions()
+    .ShareCommonAbstractions()
+    .ShareAssembly<IMyPlugin>();
+
+builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration, options =>
+{
+    options.UseLoadContextFactory(new PluginLoadContextFactory(isolatedOptions));
+});
+```
+
+```csharp
+// HostFirst (opt-in): reuse any assembly already loaded by the host.
+// Note: prevents plugins from isolating different versions of host-loaded libraries.
+var hostFirstOptions = new PluginAssemblySharingOptions
+{
+    Mode = PluginAssemblySharingMode.HostFirst,
+};
+
+builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration, options =>
+{
+    options.UseLoadContextFactory(new PluginLoadContextFactory(hostFirstOptions));
+});
+```
+
+The same `PluginAssemblySharingOptions` can also be passed to `InMemoryPluginLoadContextFactory` and `ShadowCopyPluginLoadContextFactory`.
+
+> **Important (shared contract assemblies):** In `Isolated` mode, plugin projects should reference shared contract assemblies with `<Private>false</Private><ExcludeAssets>runtime</ExcludeAssets>` so the contract DLL is not copied into the plugin output folder. When the DLL is absent, `AssemblyLoadContext.Load` returns `null` and falls back to `AssemblyLoadContext.Default` automatically with no extra configuration. If a plugin *does* bundle a copy of the contract DLL, calling `.ShareAssembly<IMyPlugin>()` prevents loading a duplicate copy and avoids `"No concrete types assignable to 'TContract' were discovered"` failures.
+
 ## How it works
 
 1. **Candidate selection (`ScanAsync`):** If a scanned directory contains `*.deps.json` files (standard `dotnet build` / `dotnet publish` output), `ScanAsync` probes only the matching `<name>.dll` entry-point assemblies so dependency DLLs are not loaded as plugin candidates. Otherwise, it probes all `*.dll` files in the directory. Candidate failures during `ScanAsync` are logged as warnings and skipped.

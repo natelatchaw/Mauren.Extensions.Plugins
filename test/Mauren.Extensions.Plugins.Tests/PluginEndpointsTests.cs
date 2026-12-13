@@ -1,5 +1,4 @@
 ﻿using Mauren.Extensions.Plugins.Endpoints;
-using Mauren.Extensions.Plugins.Test.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -8,8 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
 using System.Text;
+using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
-namespace Mauren.Extensions.Plugins.Test;
+namespace Mauren.Extensions.Plugins.Tests;
 
 [TestClass]
 public sealed class PluginEndpointsTests
@@ -19,7 +19,7 @@ public sealed class PluginEndpointsTests
         using Microsoft.AspNetCore.Http;
         using Microsoft.AspNetCore.Routing;
         using Microsoft.Extensions.DependencyInjection;
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class EndpointPlugin : ITestPlugin
         {
@@ -142,6 +142,48 @@ public sealed class PluginEndpointsTests
     }
 
     [TestMethod]
+    public async Task MapPluginEndpoints_StaticStartupClass_MapsEndpoints()
+    {
+        const String staticEndpointPluginSource = """
+            using Microsoft.AspNetCore.Builder;
+            using Microsoft.AspNetCore.Routing;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class StaticEndpointPlugin : ITestPlugin
+            {
+                public string Name => "StaticEndpoint";
+            }
+
+            public static class StaticEndpointsStartup
+            {
+                public static void MapEndpoints(IEndpointRouteBuilder endpoints)
+                {
+                    endpoints.MapGet("/plugin/static", () => "HelloFromStaticStartup");
+                }
+            }
+            """;
+
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(staticEndpointPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        (WebApplication app, EndpointDataSource dataSource) = CreateWebApp(recorder);
+        await using (app)
+        {
+            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+            RouteEndpoint routeEndpoint = (RouteEndpoint)dataSource.Endpoints.Single();
+            Assert.AreEqual("/plugin/static", routeEndpoint.RoutePattern.RawText);
+
+            (Int32 status, String body) = await InvokeEndpointAsync(app.Services, routeEndpoint, "/plugin/static");
+            Assert.AreEqual(200, status);
+            Assert.AreEqual("HelloFromStaticStartup", body);
+        }
+    }
+
+    [TestMethod]
     public async Task MapPluginEndpoints_PicksUpPluginsLoadedBeforeMapping()
     {
         TestEventRecorder recorder = new();
@@ -207,7 +249,7 @@ public sealed class PluginEndpointsTests
         const String staticEndpointSource = """
             using Microsoft.AspNetCore.Builder;
             using Microsoft.AspNetCore.Routing;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class StaticEndpointPlugin : ITestPlugin
             {
@@ -246,7 +288,7 @@ public sealed class PluginEndpointsTests
         const String customModuleSource = """
             using Microsoft.AspNetCore.Builder;
             using Microsoft.AspNetCore.Routing;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class CustomEndpointPlugin : ITestPlugin
             {
@@ -294,7 +336,7 @@ public sealed class PluginEndpointsTests
             using Microsoft.AspNetCore.Http;
             using Microsoft.AspNetCore.Routing;
             using Microsoft.Extensions.DependencyInjection;
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public sealed class CompositePlugin : ITestPlugin
             {
@@ -677,6 +719,114 @@ public sealed class PluginEndpointsTests
 
         Assert.ThrowsExactly<ArgumentNullException>(() => conventionBuilder.Add(null!));
         Assert.ThrowsExactly<ArgumentNullException>(() => conventionBuilder.Finally(null!));
+    }
+
+    [TestMethod]
+    public async Task PluginEndpointDataSource_DisposeIsIdempotentAndIgnoresSubsequentConventionsAndLifecycleEvents()
+    {
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(BasicEndpointsPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        PluginEndpointConventionBuilder? capturedBuilder = null;
+        (WebApplication app, EndpointDataSource dataSource) = CreateWebApp(
+            recorder,
+            configureConventions: builder => capturedBuilder = builder);
+
+        await using (app)
+        {
+            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+            Assert.AreEqual(1, dataSource.Endpoints.Count);
+
+            ((IDisposable)dataSource).Dispose();
+            ((IDisposable)dataSource).Dispose(); // idempotent
+
+            Assert.AreEqual(0, dataSource.Endpoints.Count);
+
+            // Adding conventions after dispose must not throw ObjectDisposedException
+            capturedBuilder!.Add(endpointBuilder => endpointBuilder.Metadata.Add("AfterDispose"));
+        }
+    }
+
+    [TestMethod]
+    public async Task UnloadAsync_DrainsInFlightRequestAndReturns503ForLateRequest()
+    {
+        const String slowEndpointSource = """
+            using System;
+            using System.Threading.Tasks;
+            using Microsoft.AspNetCore.Builder;
+            using Microsoft.AspNetCore.Routing;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class SlowPlugin : ITestPlugin
+            {
+                public string Name => "Slow";
+            }
+
+            public sealed class SlowEndpointsStartup(TaskCompletionSource<Boolean>[] signals)
+            {
+                public void MapEndpoints(IEndpointRouteBuilder endpoints)
+                {
+                    endpoints.MapGet("/plugin/slow", async () =>
+                    {
+                        signals[0].TrySetResult(true);
+                        await signals[1].Task;
+                        return "Completed";
+                    });
+                }
+            }
+            """;
+
+        TaskCompletionSource<Boolean>[] signals =
+        [
+            new(TaskCreationOptions.RunContinuationsAsynchronously),
+            new(TaskCreationOptions.RunContinuationsAsynchronously),
+        ];
+
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(slowEndpointSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        (WebApplication app, EndpointDataSource dataSource) = CreateWebApp(
+            recorder,
+            configureServices: services => services.AddSingleton(signals),
+            configureLoader: options => options.ForwardHostService<TaskCompletionSource<Boolean>[]>());
+
+        await using (app)
+        {
+            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+            RouteEndpoint routeEndpoint = (RouteEndpoint)dataSource.Endpoints.Single();
+
+            // Start an in-flight request and wait until it is inside the endpoint handler
+            Task<(Int32 StatusCode, String Body)> inFlightRequest =
+                InvokeEndpointAsync(app.Services, routeEndpoint, "/plugin/slow");
+            await signals[0].Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // Start unloading while the request is still executing
+            Task unloadTask = loader.UnloadAsync(id);
+
+            // Give UnloadAsync a moment to unregister and begin draining
+            await Task.Delay(50);
+            Assert.IsFalse(unloadTask.IsCompleted, "UnloadAsync must wait for the in-flight request to finish.");
+            Assert.AreEqual(0, dataSource.Endpoints.Count, "Endpoints should already be unregistered while draining.");
+
+            // A late request that already held the matched Endpoint receives 503 instead of crashing
+            (Int32 lateStatus, _) = await InvokeEndpointAsync(app.Services, routeEndpoint, "/plugin/slow");
+            Assert.AreEqual(StatusCodes.Status503ServiceUnavailable, lateStatus);
+
+            // Release the in-flight request and verify both finish cleanly
+            signals[1].TrySetResult(true);
+            (Int32 status, String body) = await inFlightRequest.WaitAsync(TimeSpan.FromSeconds(5));
+            await unloadTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.AreEqual(StatusCodes.Status200OK, status);
+            Assert.AreEqual("Completed", body);
+        }
     }
 
     private sealed class CustomEndpointStrategy : IEndpointRegistrationStrategy

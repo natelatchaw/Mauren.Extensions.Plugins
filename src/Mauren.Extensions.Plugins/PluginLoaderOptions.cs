@@ -27,7 +27,13 @@ public sealed class PluginLoaderOptions
     /// Gets the set of additional host service types to forward from the host container
     /// into each plugin's child container.
     /// </summary>
-    internal HashSet<Type> ForwardedHostServiceTypes { get; } = [];
+    internal HashSet<Type> ForwardedHostServices { get; } = [];
+    
+    /// <summary>
+    /// Gets the set of additional keyed host service registrations to forward from the host container
+    /// into each plugin's child container.
+    /// </summary>
+    internal HashSet<(Type ServiceType, Object? ServiceKey)> ForwardedKeyedHostServices { get; } = [];
 
     /// <summary>
     /// Gets or sets an optional collection of explicit <see cref="ServiceDescriptor"/> instances
@@ -81,7 +87,49 @@ public sealed class PluginLoaderOptions
     {
         ArgumentNullException.ThrowIfNull(serviceType);
 
-        ForwardedHostServiceTypes.Add(serviceType);
+        ForwardedHostServices.Add(serviceType);
+        return this;
+    }
+    
+    /// <summary>
+    /// Adds a keyed host service registration to be forwarded into each plugin's child container.
+    /// </summary>
+    ///
+    /// <typeparam name="TService">
+    /// The service type registered in the host container to forward.
+    /// </typeparam>
+    ///
+    /// <param name="serviceKey">
+    /// The service key associated with the registration to forward.
+    /// </param>
+    ///
+    /// <returns>
+    /// This <see cref="PluginLoaderOptions"/> instance for chaining.
+    /// </returns>
+    public PluginLoaderOptions ForwardKeyedHostService<TService>(Object? serviceKey)
+        => ForwardKeyedHostService(typeof(TService), serviceKey);
+
+    /// <summary>
+    /// Adds a keyed host service registration to be forwarded into each plugin's child container.
+    /// </summary>
+    ///
+    /// <param name="serviceType">
+    /// The service type registered in the host container to forward. It may be a closed type
+    /// or an open generic type definition.
+    /// </param>
+    ///
+    /// <param name="serviceKey">
+    /// The service key associated with the registration to forward.
+    /// </param>
+    ///
+    /// <returns>
+    /// This <see cref="PluginLoaderOptions"/> instance for chaining.
+    /// </returns>
+    public PluginLoaderOptions ForwardKeyedHostService(Type serviceType, Object? serviceKey)
+    {
+        ArgumentNullException.ThrowIfNull(serviceType);
+
+        ForwardedKeyedHostServices.Add((serviceType, serviceKey));
         return this;
     }
 

@@ -5,7 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using System.Reflection;
 
-namespace Mauren.Extensions.Plugins.Test.Infrastructure;
+namespace Mauren.Extensions.Plugins.Tests.Infrastructure;
 
 /// <summary>
 /// Compiles C# plugin source code into physical DLLs inside an isolated temporary directory

@@ -17,6 +17,11 @@ public sealed class InMemoryPluginLoadContextFactory : IPluginLoadContextFactory
     private readonly Boolean _loadSymbols;
 
     /// <summary>
+    /// Optional assembly sharing options forwarded to created load contexts.
+    /// </summary>
+    private readonly PluginAssemblySharingOptions? _sharingOptions;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="InMemoryPluginLoadContextFactory"/> class.
     /// </summary>
     ///
@@ -24,9 +29,16 @@ public sealed class InMemoryPluginLoadContextFactory : IPluginLoadContextFactory
     /// <see langword="true"/> to load sibling <c>.pdb</c> symbol files when present;
     /// otherwise, <see langword="false"/>. Defaults to <see langword="true"/>.
     /// </param>
-    public InMemoryPluginLoadContextFactory(Boolean loadSymbols = true)
+    ///
+    /// <param name="sharingOptions">
+    /// Optional <see cref="PluginAssemblySharingOptions"/> controlling how plugin load contexts
+    /// share assemblies with the host's default load context.
+    /// </param>
+    public InMemoryPluginLoadContextFactory(Boolean loadSymbols = true,
+        PluginAssemblySharingOptions? sharingOptions = null)
     {
         _loadSymbols = loadSymbols;
+        _sharingOptions = sharingOptions;
     }
 
     /// <inheritdoc />
@@ -34,7 +46,8 @@ public sealed class InMemoryPluginLoadContextFactory : IPluginLoadContextFactory
     {
         ArgumentNullException.ThrowIfNull(fileInfo);
 
-        InMemoryPluginLoadContext loadContext = new(fileInfo.PhysicalPath, fileInfo.Name, _loadSymbols);
+        InMemoryPluginLoadContext loadContext = new(fileInfo.PhysicalPath, fileInfo.Name, _loadSymbols,
+            sharingOptions: _sharingOptions);
 
         try
         {

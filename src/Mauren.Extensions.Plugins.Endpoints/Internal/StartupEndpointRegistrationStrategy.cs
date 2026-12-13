@@ -23,17 +23,25 @@ internal sealed class StartupEndpointRegistrationStrategy : IEndpointRegistratio
     private const BindingFlags MethodBindingFlags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
 
     /// <inheritdoc/>
-    public Predicate<Type> ProvidesEndpoints => (Type type) =>
+    public Predicate<Type> ProvidesEndpoints => type =>
     {
-        // Skip non-class and abstract types
-        if (type.IsClass is false || type.IsAbstract)
+        // If the type is not a class or contains generic parameters
+        if (!type.IsClass || type.ContainsGenericParameters)
             return false;
 
-        // Skip non-Startup classes
-        if (type.Name.EndsWith("Startup", StringComparison.OrdinalIgnoreCase) is false)
+        // If the type's name does not end in 'Startup'
+        if (!type.Name.EndsWith("Startup", StringComparison.OrdinalIgnoreCase))
+            return false;
+        
+        MethodInfo? mapMethod = FindMapMethod(type);
+        if (mapMethod is null || mapMethod.ReturnType != typeof(void))
             return false;
 
-        return FindMapMethod(type) is not null;
+        // If the type is abstract and the map method is not static
+        if (type is { IsAbstract: true } && mapMethod is { IsStatic: false })
+            return false;
+
+        return true;
     };
 
     /// <inheritdoc/>

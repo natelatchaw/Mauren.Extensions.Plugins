@@ -25,15 +25,25 @@ internal sealed class PluginEndpointRouteBuilder : IEndpointRouteBuilder
     private readonly List<EndpointDataSource> _dataSources;
 
     /// <summary>
+    /// Tracks active requests and coordinates draining on plugin unload.
+    /// </summary>
+    private readonly PluginRequestGate _requestGate;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="PluginEndpointRouteBuilder"/> class.
     /// </summary>
     ///
     /// <param name="serviceProvider">
     /// The plugin's <see cref="IServiceProvider"/> used to create per-request plugin scopes.
     /// </param>
-    public PluginEndpointRouteBuilder(IServiceProvider serviceProvider)
+    ///
+    /// <param name="requestGate">
+    /// The <see cref="PluginRequestGate"/> guarding execution of the plugin's endpoints.
+    /// </param>
+    public PluginEndpointRouteBuilder(IServiceProvider serviceProvider, PluginRequestGate requestGate)
     {
         _serviceProvider = serviceProvider;
+        _requestGate = requestGate;
         _dataSources = [];
     }
 
@@ -55,7 +65,7 @@ internal sealed class PluginEndpointRouteBuilder : IEndpointRouteBuilder
     /// A read-only list of wrapped <see cref="Endpoint"/> instances ready for host routing.
     /// </returns>
     public IReadOnlyList<Endpoint> BuildEndpoints() => _dataSources
-        .SelectMany((EndpointDataSource endpointDataSource) => endpointDataSource.Endpoints)
+        .SelectMany(endpointDataSource => endpointDataSource.Endpoints)
         .Select(WrapEndpoint)
         .ToList()
         .AsReadOnly();
@@ -77,32 +87,47 @@ internal sealed class PluginEndpointRouteBuilder : IEndpointRouteBuilder
     private Endpoint WrapEndpoint(Endpoint endpoint)
     {
         // If the endpoint does not have an executable delegate
-        if (endpoint.RequestDelegate is not RequestDelegate originalDelegate)
+        if (endpoint.RequestDelegate is not { } originalDelegate)
             return endpoint;
 
-        RequestDelegate wrappedDelegate = async (HttpContext httpContext) =>
+        RequestDelegate wrappedDelegate = async httpContext =>
         {
-            IServiceProvider originalServices = httpContext.RequestServices;
-            PluginRequestServicesScope? previousContextServiceScope = PluginRequestServicesContext.Current;
-            await using AsyncServiceScope pluginServiceScope = _serviceProvider.CreateAsyncScope();
+            if (!_requestGate.TryEnter())
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return;
+            }
 
             try
             {
-                CompositeServiceProvider compositeServices = new(originalServices, pluginServiceScope.ServiceProvider);
+                IServiceProvider originalServices = httpContext.RequestServices;
+                PluginRequestServicesScope? previousContextServiceScope = PluginRequestServicesContext.Current;
+                await using AsyncServiceScope pluginServiceScope = _serviceProvider.CreateAsyncScope();
 
-                // Set both HttpContext.RequestServices and the ambient async context so framework
-                // renderers constructed from the host scope (such as Blazor SSR) also resolve plugin services
-                httpContext.RequestServices = compositeServices;
-                PluginRequestServicesContext.Current = new PluginRequestServicesScope(compositeServices, _serviceProvider);
+                try
+                {
+                    CompositeServiceProvider compositeServices =
+                        new(originalServices, pluginServiceScope.ServiceProvider);
 
-                // Invoke the original request delegate
-                await originalDelegate.Invoke(httpContext).ConfigureAwait(false);
+                    // Set both HttpContext.RequestServices and the ambient async context so framework
+                    // renderers constructed from the host scope (such as Blazor SSR) also resolve plugin services
+                    httpContext.RequestServices = compositeServices;
+                    PluginRequestServicesContext.Current =
+                        new PluginRequestServicesScope(compositeServices, _serviceProvider);
+
+                    // Invoke the original request delegate
+                    await originalDelegate.Invoke(httpContext).ConfigureAwait(false);
+                }
+                finally
+                {
+                    // Restore the ambient context and the host's service provider
+                    PluginRequestServicesContext.Current = previousContextServiceScope;
+                    httpContext.RequestServices = originalServices;
+                }
             }
             finally
             {
-                // Restore the ambient context and the host's service provider
-                PluginRequestServicesContext.Current = previousContextServiceScope;
-                httpContext.RequestServices = originalServices;
+                _requestGate.Exit();
             }
         };
 

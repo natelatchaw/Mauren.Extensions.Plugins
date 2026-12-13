@@ -50,9 +50,8 @@ internal static class AssemblyExtensions
     /// otherwise, <see langword="false"/>.
     /// </returns>
     public static Boolean HasRoutableComponents(this Assembly assembly) => assembly.GetLoadableTypes().Any(type =>
-        type.IsClass &&
-        !type.IsAbstract &&
-        type.IsPublic &&
+        // Filter to non-abstract, non-generic public classes
+        type is { IsClass: true, IsAbstract: false, IsPublic: true, ContainsGenericParameters: false } &&
         typeof(IComponent).IsAssignableFrom(type) &&
         type.IsDefined(typeof(RouteAttribute), inherit: false));
 }

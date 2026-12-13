@@ -35,6 +35,11 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
     private readonly ConcurrentQueue<String> _pendingDeletions = new();
 
     /// <summary>
+    /// Optional assembly sharing options forwarded to created load contexts.
+    /// </summary>
+    private readonly PluginAssemblySharingOptions? _sharingOptions;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="ShadowCopyPluginLoadContextFactory"/> class.
     /// </summary>
     ///
@@ -42,7 +47,12 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
     /// Optional <see cref="ShadowCopyOptions"/> configuring the shadow-copy root directory and
     /// subdirectory copy behavior.
     /// </param>
-    public ShadowCopyPluginLoadContextFactory(ShadowCopyOptions? options = null)
+    ///
+    /// <param name="sharingOptions">
+    /// Optional <see cref="PluginAssemblySharingOptions"/> controlling how plugin load contexts
+    /// share assemblies with the host's default load context.
+    /// </param>
+    public ShadowCopyPluginLoadContextFactory(ShadowCopyOptions? options = null, PluginAssemblySharingOptions? sharingOptions = null)
     {
         ShadowCopyOptions effective = options ?? new ShadowCopyOptions();
         ArgumentException.ThrowIfNullOrWhiteSpace(effective.BaseDirectory, nameof(options));
@@ -50,6 +60,7 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
         _baseDirectory = Path.GetFullPath(effective.BaseDirectory);
         _sessionDirectory = Path.Combine(_baseDirectory, $"{Environment.ProcessId}_{Guid.NewGuid():N}");
         _copySubdirectories = effective.CopySubdirectories;
+        _sharingOptions = sharingOptions;
     }
 
     /// <inheritdoc />
@@ -77,7 +88,7 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
         {
             CopyDirectory(sourceDirectory, shadowDirectory);
 
-            PluginLoadContext loadContext = new(shadowEntryPath, fileInfo.Name);
+            PluginLoadContext loadContext = new(shadowEntryPath, fileInfo.Name, sharingOptions: _sharingOptions);
             try
             {
                 loadContext.Unloading += _ => _pendingDeletions.Enqueue(shadowDirectory);

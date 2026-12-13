@@ -18,8 +18,8 @@ internal sealed class PluginTypeDiscoverer<TContract> : IPluginTypeDiscoverer<TC
             .SelectMany(assembly => assembly.GetLoadableExportedTypes())
             // Filter to types assignable to the generic type parameter
             .Where(type => typeof(TContract).IsAssignableFrom(type))
-            // Filter to non-abstract classes
-            .Where(type => type is { IsClass: true, IsAbstract: false })
+            // Filter to non-abstract, non-generic classes
+            .Where(type => type is { IsClass: true, IsAbstract: false, ContainsGenericParameters: false })
             // Create a list from results
             .ToList();
 

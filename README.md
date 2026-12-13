@@ -4,9 +4,9 @@
 
 ## Key Features
 
-- **Context Isolation & Pluggable Loading Strategies:** Safely load, reload, and unload plugin assemblies at runtime using collectible `AssemblyLoadContext` instances with dependency resolution for managed and native libraries. Choose between direct-from-disk, in-memory stream loading, shadow-copying (for immediate disk unlocking on Windows), or custom `IPluginLoadContextFactory` implementations.
-- **Child Dependency Injection:** Build isolated `IServiceProvider` containers for each plugin while selectively forwarding host-level services and sharing host singletons without transferring disposal ownership.
-- **Generic Host Integration:** Automatically discover, start, and gracefully stop plugin-provided `IHostedService` background workers as plugins load, unload, or when the host shuts down.
+- **Context Isolation & Pluggable Loading Strategies:** Safely load, reload, and unload plugin assemblies at runtime using collectible `AssemblyLoadContext` instances with dependency resolution for managed, satellite (culture), and native libraries (with sibling fallbacks when `.deps.json` is absent). Defaults to **`Isolated`** assembly sharing (`PluginAssemblySharingMode.Isolated`) with explicit opt-in sharing via `PluginAssemblySharingOptions` (`ShareAssembly`, `ShareCommonAbstractions()`) or legacy `HostFirst` mode. Choose between direct-from-disk, in-memory stream loading, shadow-copying (for immediate disk unlocking on Windows), or custom `IPluginLoadContextFactory` implementations.
+- **Child Dependency Injection:** Build isolated `IServiceProvider` containers for each plugin while selectively forwarding non-keyed (`ForwardHostService<T>()`) and keyed (`ForwardKeyedHostService<T>(key)`) host services—preserving multi-registered singletons in order, warning and skipping unresolvable singletons, and sharing host singletons without transferring disposal ownership.
+- **Generic Host Integration:** Automatically discover, start, and gracefully stop plugin-provided `IHostedService` background workers as plugins load, unload, or when the host shuts down—honoring `HostOptions.ShutdownTimeout` and caller `CancellationToken`s, and stopping only services whose `StartAsync` succeeded.
 - **Dynamic ASP.NET Core Endpoints & Razor Components:** Automatically add and remove Minimal API endpoints and routable Blazor Razor components as plugins load and unload—supporting standard ASP.NET Core conventions (`RequireAuthorization`, `MapGroup`, etc.), `<Router AdditionalAssemblies>` integration, and composite host/plugin DI scoping across SSR, Interactive Server circuits, and child components.
 - **Contract-First Design:** Decoupled abstraction packages allow host applications, plugins, and integration libraries to depend only on contracts rather than the loader implementation.
 
@@ -38,7 +38,7 @@ public interface IMyPlugin
 
 ### 2. Implement a plugin
 
-Create a plugin class library implementing your contract. Optionally add a `Startup` class to register plugin-scoped services and ASP.NET Core endpoints:
+Create a plugin class library implementing your contract. Optionally add a `Startup` class (instance or `static`) to register plugin-scoped services and ASP.NET Core endpoints (open generic plugin/startup types are automatically skipped during discovery):
 
 ```csharp
 using Microsoft.AspNetCore.Builder;
@@ -75,7 +75,7 @@ plugins/
     └── ... (plugin-specific dependencies)
 ```
 
-> When a plugin folder contains `*.deps.json` files (standard `dotnet build` / `dotnet publish` output), `ScanAsync` automatically probes only the matching entry-point DLLs instead of every dependency assembly in the directory.
+> When a plugin folder contains `*.deps.json` files (standard `dotnet build` / `dotnet publish` output), `ScanAsync` automatically probes only the matching entry-point DLLs instead of every dependency assembly in the directory. For non-physical `IFileProvider` sources, `ScanAsync` assigns logical `subpath/filename` IDs so plugins with identical filenames in different subdirectories do not collide, and propagates `OperationCanceledException` when canceled mid-scan.
 
 ### 3. Configure the host application
 
@@ -91,6 +91,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration, options =>
 {
     options.ForwardHostService<IHttpClientFactory>();
+    // Keyed services can also be forwarded explicitly:
+    // options.ForwardKeyedHostService<IMyClient>("primary");
 });
 
 // Optional: manage plugin IHostedService workers
@@ -116,7 +118,7 @@ await app.RunAsync();
 
 ## Documentation
 
-See each package's README for full API details, configuration options, and customization guides:
+See each package's README for full API details, configuration options (including assembly sharing options in `Mauren.Extensions.Plugins`), and customization guides:
 
 - [Mauren.Extensions.Plugins.Abstractions](src/Mauren.Extensions.Plugins.Abstractions/README.md)
 - [Mauren.Extensions.Plugins](src/Mauren.Extensions.Plugins/README.md)

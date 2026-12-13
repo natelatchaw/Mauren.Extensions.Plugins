@@ -1,6 +1,6 @@
 ﻿using System.Collections.Concurrent;
 
-namespace Mauren.Extensions.Plugins.Test.Infrastructure;
+namespace Mauren.Extensions.Plugins.Tests.Infrastructure;
 
 /// <summary>
 /// Test <see cref="IPluginLifecycleHandler{TContract}"/> that records lifecycle events

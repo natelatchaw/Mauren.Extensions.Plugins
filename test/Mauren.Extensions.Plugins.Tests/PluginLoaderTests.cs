@@ -1,17 +1,18 @@
-﻿using Mauren.Extensions.Plugins.Test.Infrastructure;
-using Microsoft.Extensions.Configuration;
+﻿using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Primitives;
 using System.Collections.Concurrent;
 using System.Runtime.Loader;
+using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
-namespace Mauren.Extensions.Plugins.Test;
+namespace Mauren.Extensions.Plugins.Tests;
 
 [TestClass]
 public sealed class PluginLoaderTests
 {
     private const String SimplePluginSource = """
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class SimplePlugin : ITestPlugin
         {
@@ -20,7 +21,7 @@ public sealed class PluginLoaderTests
         """;
 
     private const String SecondaryPluginSource = """
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class SecondaryPlugin : ISecondaryTestPlugin
         {
@@ -39,7 +40,7 @@ public sealed class PluginLoaderTests
         using System;
         using System.Threading.Tasks;
         using Microsoft.Extensions.DependencyInjection;
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class DisposablePlugin : ITestPlugin
         {
@@ -138,7 +139,7 @@ public sealed class PluginLoaderTests
     public async Task LoadAsync_OnlyAbstractAndNonPublicContractTypes_ThrowsInvalidOperationException()
     {
         const String source = """
-            using Mauren.Extensions.Plugins.Test.Infrastructure;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
             public abstract class AbstractPlugin : ITestPlugin
             {
@@ -561,6 +562,137 @@ public sealed class PluginLoaderTests
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => loader.LoadAsync(fileInfo));
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => loader.UnloadAsync(id));
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => loader.ScanAsync(fileProvider));
+    }
+
+    [TestMethod]
+    public async Task ArgumentGuards_ThrowOnNullOrWhitespaceArguments()
+    {
+        using ServiceProvider provider = CreateHostProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => loader.LoadAsync(null!));
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => loader.UnloadAsync(String.Empty));
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => loader.UnloadAsync("   "));
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => loader.ScanAsync(null!));
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => loader.ScanAsync(new NullFileProvider(), null!));
+    }
+
+    [TestMethod]
+    public async Task ScanAsync_NonExistentRootDirectory_ThrowsInvalidOperationException()
+    {
+        using ServiceProvider provider = CreateHostProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => loader.ScanAsync(new NullFileProvider()));
+    }
+
+    [TestMethod]
+    public async Task ScanAsync_WhenCanceledDuringLoad_PropagatesOperationCanceledException()
+    {
+        using TestPluginWorkspace workspace = new();
+        workspace.CompilePlugin(SimplePluginSource, subdirectory: "CancelPlugin", assemblyName: "CancelPlugin");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        using CancellationTokenSource cts = new();
+        using ServiceProvider provider = CreateHostProvider(services =>
+        {
+            services.AddSingleton<IPluginTypeDiscoverer<ITestPlugin>>(new CancelingTypeDiscoverer(cts));
+        });
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+            () => loader.ScanAsync(fileProvider, "CancelPlugin", cts.Token));
+    }
+
+    [TestMethod]
+    public async Task ScanAsync_VirtualFileProviderWithSameFileNameInDifferentSubpaths_AssignsDistinctIds()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin first = workspace.CompilePlugin(SimplePluginSource, subdirectory: "PluginA", assemblyName: "SameName");
+        CompiledPlugin second = workspace.CompilePlugin(SimplePluginSource, subdirectory: "PluginB", assemblyName: "SameName");
+
+        Byte[] firstBytes = File.ReadAllBytes(first.DllPath);
+        Byte[] secondBytes = File.ReadAllBytes(second.DllPath);
+
+        VirtualFileProvider virtualProvider = new(new Dictionary<String, (String Name, Byte[] Bytes)[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PluginA"] = [("SameName.dll", firstBytes)],
+            ["PluginB"] = [("SameName.dll", secondBytes)],
+        });
+
+        using ServiceProvider provider = CreateHostProvider(services =>
+        {
+            services.UseInMemoryPluginLoading(loadSymbols: false);
+        });
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.ScanAsync(virtualProvider);
+
+        Assert.AreEqual(2, loader.Plugins.Count);
+        String[] ids = loader.Plugins.Select(p => p.Id).Order(StringComparer.Ordinal).ToArray();
+        CollectionAssert.AreEqual(new[] { "PluginA/SameName.dll", "PluginB/SameName.dll" }, ids);
+    }
+
+    private sealed class CancelingTypeDiscoverer(CancellationTokenSource cts) : IPluginTypeDiscoverer<ITestPlugin>
+    {
+        public IReadOnlyCollection<Type> Discover(AssemblyLoadContext assemblyLoadContext)
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        }
+    }
+
+    private sealed class VirtualFileProvider(Dictionary<String, (String Name, Byte[] Bytes)[]> directories) : IFileProvider
+    {
+        public IDirectoryContents GetDirectoryContents(String subpath)
+        {
+            if (String.IsNullOrEmpty(subpath))
+            {
+                IFileInfo[] dirs = directories.Keys.Select(k => (IFileInfo)new VirtualDirectoryInfo(k)).ToArray();
+                return new VirtualDirectoryContents(dirs);
+            }
+
+            if (directories.TryGetValue(subpath, out (String Name, Byte[] Bytes)[]? files))
+            {
+                IFileInfo[] items = files.Select(f => (IFileInfo)new VirtualFileInfo(f.Name, f.Bytes)).ToArray();
+                return new VirtualDirectoryContents(items);
+            }
+
+            return NotFoundDirectoryContents.Singleton;
+        }
+
+        public IFileInfo GetFileInfo(String subpath) => new NotFoundFileInfo(subpath);
+        public IChangeToken Watch(String filter) => NullChangeToken.Singleton;
+    }
+
+    private sealed class VirtualDirectoryContents(IFileInfo[] entries) : IDirectoryContents
+    {
+        public Boolean Exists => true;
+        public IEnumerator<IFileInfo> GetEnumerator() => ((IEnumerable<IFileInfo>)entries).GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => entries.GetEnumerator();
+    }
+
+    private sealed class VirtualDirectoryInfo(String name) : IFileInfo
+    {
+        public Boolean Exists => true;
+        public Int64 Length => -1;
+        public String? PhysicalPath => null;
+        public String Name => name;
+        public DateTimeOffset LastModified => DateTimeOffset.UtcNow;
+        public Boolean IsDirectory => true;
+        public Stream CreateReadStream() => throw new InvalidOperationException();
+    }
+
+    private sealed class VirtualFileInfo(String name, Byte[] bytes) : IFileInfo
+    {
+        public Boolean Exists => true;
+        public Int64 Length => bytes.Length;
+        public String? PhysicalPath => null;
+        public String Name => name;
+        public DateTimeOffset LastModified => DateTimeOffset.UtcNow;
+        public Boolean IsDirectory => false;
+        public Stream CreateReadStream() => new MemoryStream(bytes, writable: false);
     }
 
     private sealed class NonPhysicalFileInfo(String name) : IFileInfo

@@ -1,18 +1,18 @@
-﻿using Mauren.Extensions.Plugins.Test.Infrastructure;
-using Microsoft.Extensions.Configuration;
+﻿using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
-namespace Mauren.Extensions.Plugins.Test;
+namespace Mauren.Extensions.Plugins.Tests;
 
 [TestClass]
 public sealed class PluginLoadContextStrategyTests
 {
     private const String SimplePluginSource = """
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class SimplePlugin : ITestPlugin
         {
@@ -21,7 +21,7 @@ public sealed class PluginLoadContextStrategyTests
         """;
 
     private const String SecondaryPluginSource = """
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class SecondaryPlugin : ISecondaryTestPlugin
         {
@@ -37,7 +37,7 @@ public sealed class PluginLoadContextStrategyTests
         """;
 
     private const String PluginUsingSiblingSource = """
-        using Mauren.Extensions.Plugins.Test.Infrastructure;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
         public sealed class SiblingDependentPlugin : ITestPlugin
         {
@@ -333,6 +333,117 @@ public sealed class PluginLoadContextStrategyTests
         }
 
         Assert.IsFalse(alcWeakRef.IsAlive, "Expected unloaded collectible AssemblyLoadContext to be garbage collected.");
+    }
+
+    [TestMethod]
+    public async Task IsolatedMode_SiblingDependencyWithSameNameAsHostAssembly_LoadsPluginCopy()
+    {
+        const String depSource = """
+            public static class SharedNameDep
+            {
+                public static string Version => "PluginCopy";
+            }
+            """;
+
+        const String pluginSource = """
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class IsolatedDepPlugin : ITestPlugin
+            {
+                public string Name => SharedNameDep.Version;
+            }
+            """;
+
+        using TestPluginWorkspace workspace = new();
+        String depName = $"Bug06Dep_{Guid.NewGuid():N}";
+        CompiledPlugin hostCopy = workspace.CompilePlugin(
+            depSource.Replace("PluginCopy", "HostCopy"),
+            subdirectory: "HostCopy",
+            assemblyName: depName);
+        Assembly hostAssembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(hostCopy.DllPath);
+
+        CompiledPlugin pluginCopy = workspace.CompilePlugin(
+            depSource,
+            subdirectory: "PluginDir",
+            assemblyName: depName);
+        CompiledPlugin plugin = workspace.CompilePlugin(
+            pluginSource,
+            subdirectory: "PluginDir",
+            assemblyName: "IsolatedDepPlugin",
+            extraReferencePaths: [pluginCopy.DllPath]);
+
+        PluginAssemblySharingOptions isolatedOptions = new(); // defaults to Isolated
+        PluginLoadContextFactory isolatedFactory = new(isolatedOptions);
+        PluginLoadContextFactory hostFirstFactory = new(new PluginAssemblySharingOptions
+        {
+            Mode = PluginAssemblySharingMode.HostFirst,
+        });
+
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        IFileInfo pluginFile = fileProvider.GetFileInfo(plugin.RelativePath);
+
+        AssemblyLoadContext isolatedAlc = isolatedFactory.Load(pluginFile);
+        try
+        {
+            Assembly loadedDep = isolatedAlc.LoadFromAssemblyName(new AssemblyName(depName));
+            Assert.AreNotSame(hostAssembly, loadedDep,
+                "Isolated mode must load the plugin's own sibling dependency instead of the host copy.");
+        }
+        finally
+        {
+            isolatedAlc.Unload();
+        }
+
+        AssemblyLoadContext hostFirstAlc = hostFirstFactory.Load(pluginFile);
+        try
+        {
+            Assembly loadedDep = hostFirstAlc.LoadFromAssemblyName(new AssemblyName(depName));
+            Assert.AreSame(hostAssembly, loadedDep,
+                "HostFirst mode should reuse the host-loaded assembly.");
+        }
+        finally
+        {
+            hostFirstAlc.Unload();
+        }
+    }
+
+    [TestMethod]
+    public void SharedAssemblyNames_InIsolatedMode_DelegatesToDefaultContext()
+    {
+        using TestPluginWorkspace workspace = new();
+        String depName = $"Bug06Shared_{Guid.NewGuid():N}";
+        CompiledPlugin hostCopy = workspace.CompilePlugin(
+            "public static class SharedLib { public static string Source => \"Host\"; }",
+            subdirectory: "HostShared",
+            assemblyName: depName);
+        Assembly hostAssembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(hostCopy.DllPath);
+
+        CompiledPlugin pluginCopy = workspace.CompilePlugin(
+            "public static class SharedLib { public static string Source => \"Plugin\"; }",
+            subdirectory: "PluginShared",
+            assemblyName: depName);
+        CompiledPlugin plugin = workspace.CompilePlugin(
+            SimplePluginSource,
+            subdirectory: "PluginShared",
+            assemblyName: "SharedContractPlugin",
+            extraReferencePaths: [pluginCopy.DllPath]);
+
+        PluginAssemblySharingOptions sharingOptions = new PluginAssemblySharingOptions()
+            .ShareAssembly(depName);
+        PluginLoadContextFactory factory = new(sharingOptions);
+
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        AssemblyLoadContext alc = factory.Load(fileProvider.GetFileInfo(plugin.RelativePath));
+        try
+        {
+            Assembly loadedDep = alc.LoadFromAssemblyName(new AssemblyName(depName));
+            Assert.AreSame(hostAssembly, loadedDep,
+                "Explicitly shared assembly names must delegate to AssemblyLoadContext.Default even in Isolated mode.");
+        }
+        finally
+        {
+            alc.Unload();
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

@@ -1,7 +1,9 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 
 namespace Mauren.Extensions.Plugins.Internal;
@@ -23,6 +25,16 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
     private readonly String? _baseDirectory;
 
     /// <summary>
+    /// The sharing mode controlling whether host-loaded assemblies are reused before probing plugin dependencies.
+    /// </summary>
+    private readonly PluginAssemblySharingMode _sharingMode;
+
+    /// <summary>
+    /// Simple assembly names always delegated to <see cref="AssemblyLoadContext.Default"/>.
+    /// </summary>
+    private readonly HashSet<String> _sharedAssemblyNames;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="PluginLoadContextBase"/> class.
     /// </summary>
     ///
@@ -39,9 +51,20 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
     /// <see langword="true"/> to enable <see cref="AssemblyLoadContext.Unload"/>;
     /// otherwise, <see langword="false"/>. Defaults to <see langword="true"/>.
     /// </param>
-    protected PluginLoadContextBase(String? assemblyPath, String? name, Boolean isCollectible = true)
+    ///
+    /// <param name="sharingOptions">
+    /// Optional <see cref="PluginAssemblySharingOptions"/> controlling host assembly sharing.
+    /// When <see langword="null"/>, defaults to <see cref="PluginAssemblySharingMode.Isolated"/>.
+    /// </param>
+    protected PluginLoadContextBase(String? assemblyPath, String? name, Boolean isCollectible = true,
+        PluginAssemblySharingOptions? sharingOptions = null)
         : base(name, isCollectible)
     {
+        _sharingMode = sharingOptions?.Mode ?? PluginAssemblySharingMode.Isolated;
+        _sharedAssemblyNames = sharingOptions is not null
+            ? new HashSet<String>(sharingOptions.SharedAssemblyNames, StringComparer.OrdinalIgnoreCase)
+            : new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        
         if (!String.IsNullOrEmpty(assemblyPath))
         {
             _resolver = new AssemblyDependencyResolver(assemblyPath);
@@ -52,21 +75,33 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
     /// <inheritdoc />
     protected override Assembly? Load(AssemblyName assemblyName)
     {
-        // Reuse host-loaded assemblies (such as shared contract interfaces) to preserve type identity
-        Assembly? loadedAssembly = AssemblyLoadContext.Default.Assemblies
-            .FirstOrDefault(assembly => String.Equals(assembly.GetName().Name, assemblyName.Name, StringComparison.OrdinalIgnoreCase));
-
-        if (loadedAssembly is not null)
+        // Explicitly shared assemblies return null so the runtime always delegates to
+        // AssemblyLoadContext.Default (even if the host has not lazily loaded them yet)
+        if (!String.IsNullOrEmpty(assemblyName.Name) && _sharedAssemblyNames.Contains(assemblyName.Name))
         {
-            return loadedAssembly;
+            return null;
         }
+        
+        // In HostFirst mode, reuse host-loaded assemblies to preserve legacy sharing behavior
+        if (_sharingMode == PluginAssemblySharingMode.HostFirst)
+        {
+            Assembly? loadedAssembly = AssemblyLoadContext.Default.Assemblies
+                .FirstOrDefault(assembly =>
+                    String.Equals(assembly.GetName().Name, assemblyName.Name, StringComparison.OrdinalIgnoreCase));
 
+            if (loadedAssembly is not null)
+                return loadedAssembly;
+        }
+        
         String? assemblyPath = _resolver?.ResolveAssemblyToPath(assemblyName);
 
-        // Fallback for plugins without a .deps.json file that ship sibling dependency DLLs
+        // Fallback for plugins without a .deps.json file that ship sibling or satellite dependency DLLs
         if (assemblyPath is null && _baseDirectory is not null && !String.IsNullOrEmpty(assemblyName.Name))
         {
-            String candidatePath = Path.Combine(_baseDirectory, $"{assemblyName.Name}.dll");
+            String candidatePath = !String.IsNullOrEmpty(assemblyName.CultureName)
+                ? Path.Combine(_baseDirectory, assemblyName.CultureName, $"{assemblyName.Name}.dll")
+                : Path.Combine(_baseDirectory, $"{assemblyName.Name}.dll");
+
             if (File.Exists(candidatePath))
             {
                 assemblyPath = candidatePath;
@@ -95,8 +130,52 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
     protected override IntPtr LoadUnmanagedDll(String unmanagedDllName)
     {
         String? libraryPath = _resolver?.ResolveUnmanagedDllToPath(unmanagedDllName);
-        return libraryPath is not null
-            ? LoadUnmanagedDllFromPath(libraryPath)
-            : IntPtr.Zero;
+        if (libraryPath is not null)
+        {
+            return LoadUnmanagedDllFromPath(libraryPath);
+        }
+
+        if (_baseDirectory is not null && !String.IsNullOrEmpty(unmanagedDllName))
+        {
+            String[] candidates = GetNativeLibraryCandidates(unmanagedDllName);
+            foreach (String candidate in candidates)
+            {
+                String candidatePath = Path.Combine(_baseDirectory, candidate);
+                if (File.Exists(candidatePath))
+                {
+                    return LoadUnmanagedDllFromPath(candidatePath);
+                }
+            }
+        }
+        
+        return IntPtr.Zero;
+    }
+
+    /// <summary>
+    /// Returns platform-specific candidate filenames for a sibling unmanaged library.
+    /// </summary>
+    ///
+    /// <param name="unmanagedDllName">
+    /// The unmanaged library name requested by the runtime.
+    /// </param>
+    ///
+    /// <returns>
+    /// An ordered array of candidate filenames to probe in <see cref="_baseDirectory"/>.
+    /// </returns>
+    private static String[] GetNativeLibraryCandidates(String unmanagedDllName)
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            return unmanagedDllName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                ? [unmanagedDllName]
+                : [$"{unmanagedDllName}.dll", unmanagedDllName];
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            return [unmanagedDllName, $"lib{unmanagedDllName}.dylib", $"{unmanagedDllName}.dylib"];
+        }
+        
+        return [unmanagedDllName, $"lib{unmanagedDllName}.so", $"{unmanagedDllName}.so"];
     }
 }

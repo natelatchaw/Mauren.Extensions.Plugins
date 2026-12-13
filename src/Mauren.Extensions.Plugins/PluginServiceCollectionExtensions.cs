@@ -98,11 +98,12 @@ public static class PluginServiceCollectionExtensions
             // Add the contract-specific plugin loader as a singleton service
             services.AddSingleton<IPluginLoader<TContract>>(serviceProvider =>
             {
-                ILogger<PluginLoader<TContract>> logger = serviceProvider.GetService<ILogger<PluginLoader<TContract>>>() switch
-                {
-                    { } value => value,
-                    _ => new NullLogger<PluginLoader<TContract>>(),
-                };
+                ILogger<PluginLoader<TContract>> logger =
+                    serviceProvider.GetService<ILogger<PluginLoader<TContract>>>() switch
+                    {
+                        { } value => value,
+                        _ => new NullLogger<PluginLoader<TContract>>(),
+                    };
 
                 IPluginLoadContextFactory pluginLoadContextFactory =
                     options.LoadContextFactory ?? serviceProvider.GetRequiredService<IPluginLoadContextFactory>();
@@ -118,7 +119,7 @@ public static class PluginServiceCollectionExtensions
                 IServiceProvider hostProvider = serviceProvider;
                 // Build the collection of host service descriptors to propagate into plugin containers
                 List<ServiceDescriptor> hostServiceDescriptors =
-                    BuildHostServiceDescriptors(services, hostProvider, configuration, options);
+                    BuildHostServiceDescriptors(services, hostProvider, configuration, options, logger);
 
                 // Get the service registration strategy if provided via options (or the default strategy)
                 IServiceRegistrationStrategy serviceRegistrationStrategy =
@@ -196,8 +197,9 @@ public static class PluginServiceCollectionExtensions
 
         ShadowCopyOptions options = new();
         configure?.Invoke(options);
-        ServiceDescriptor serviceDescriptor = ServiceDescriptor.Singleton<IPluginLoadContextFactory>(
-            _ => new ShadowCopyPluginLoadContextFactory(options));
+        ServiceDescriptor serviceDescriptor =
+            ServiceDescriptor.Singleton<IPluginLoadContextFactory>(_ =>
+                new ShadowCopyPluginLoadContextFactory(options));
         services.Replace(serviceDescriptor);
 
         return services;
@@ -251,14 +253,16 @@ public static class PluginServiceCollectionExtensions
     /// The configured <see cref="PluginLoaderOptions"/> controlling default, forwarded, and explicit host services.
     /// </param>
     ///
+    /// <param name="logger">
+    /// The <see cref="ILogger"/> used to report warnings when fallback resolution of forwarded host services fails.
+    /// </param>
+    ///
     /// <returns>
     /// A <see cref="List{T}"/> of <see cref="ServiceDescriptor"/> instances to copy into plugin containers.
     /// </returns>
-    private static List<ServiceDescriptor> BuildHostServiceDescriptors(
-        IServiceCollection hostServices,
+    private static List<ServiceDescriptor> BuildHostServiceDescriptors(IServiceCollection hostServices,
         IServiceProvider hostProvider,
-        IConfiguration configuration,
-        PluginLoaderOptions options)
+        IConfiguration configuration, PluginLoaderOptions options, ILogger logger)
     {
         List<ServiceDescriptor> descriptors = [];
 
@@ -286,12 +290,12 @@ public static class PluginServiceCollectionExtensions
         }
 
         // Explicitly forwarded host service types
-        foreach (Type serviceType in options.ForwardedHostServiceTypes)
+        foreach (Type serviceType in options.ForwardedHostServices)
         {
             Boolean matched = false;
             foreach (ServiceDescriptor descriptor in hostServices)
             {
-                if (descriptor.ServiceType == serviceType)
+                if (!descriptor.IsKeyedService && descriptor.ServiceType == serviceType)
                 {
                     descriptors.Add(descriptor);
                     matched = true;
@@ -301,10 +305,62 @@ public static class PluginServiceCollectionExtensions
             // Fall back to resolving directly from the host provider if no descriptor was found
             if (!matched && !serviceType.IsGenericTypeDefinition)
             {
-                Object? instance = hostProvider.GetService(serviceType);
-                if (instance is not null)
+                try
                 {
-                    descriptors.Add(ServiceDescriptor.Singleton(serviceType, instance));
+                    Object? instance = hostProvider.GetService(serviceType);
+                    if (instance is not null)
+                    {
+                        descriptors.Add(ServiceDescriptor.Singleton(serviceType, instance));
+                    }
+                }
+                catch (Exception exception)
+                {
+                    if (logger.IsEnabled(LogLevel.Warning))
+                    {
+                        logger.Log(LogLevel.Warning, exception,
+                            "Skipping forwarded host service {ServiceType} because fallback resolution failed.",
+                            serviceType.FullName);
+                    }
+                }
+            }
+        }
+
+        // Explicitly forwarded keyed host service registrations
+        foreach ((Type serviceType, Object? serviceKey) in options.ForwardedKeyedHostServices)
+        {
+            Boolean matched = false;
+            foreach (ServiceDescriptor descriptor in hostServices)
+            {
+                if (descriptor.IsKeyedService &&
+                    descriptor.ServiceType == serviceType &&
+                    Equals(descriptor.ServiceKey, serviceKey))
+                {
+                    descriptors.Add(descriptor);
+                    matched = true;
+                }
+            }
+
+            if (!matched && !serviceType.IsGenericTypeDefinition &&
+                hostProvider is IKeyedServiceProvider keyedServiceProvider)
+            {
+                try
+                {
+                    Object? instance = keyedServiceProvider.GetKeyedService(serviceType, serviceKey);
+                    if (instance is not null)
+                    {
+                        ServiceDescriptor descriptor =
+                            ServiceDescriptor.KeyedSingleton(serviceType, serviceKey, instance);
+                        descriptors.Add(descriptor);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    if (logger.IsEnabled(LogLevel.Warning))
+                    {
+                        logger.Log(LogLevel.Warning, exception,
+                            "Skipping forwarded keyed host service {ServiceType} (key: {ServiceKey}) because fallback resolution failed.",
+                            serviceType.FullName, serviceKey);
+                    }
                 }
             }
         }

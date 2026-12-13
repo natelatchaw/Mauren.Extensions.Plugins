@@ -37,8 +37,13 @@ internal sealed class InMemoryPluginLoadContext : PluginLoadContextBase
     /// <see langword="true"/> to enable unloading; otherwise, <see langword="false"/>.
     /// Defaults to <see langword="true"/>.
     /// </param>
+    ///
+    /// <param name="sharingOptions">
+    /// Optional <see cref="PluginAssemblySharingOptions"/> controlling host assembly sharing.
+    /// </param>
     public InMemoryPluginLoadContext(String? assemblyPath, String? name, Boolean loadSymbols,
-        Boolean isCollectible = true) : base(assemblyPath, name, isCollectible)
+        Boolean isCollectible = true, PluginAssemblySharingOptions? sharingOptions = null) : base(assemblyPath, name,
+        isCollectible, sharingOptions)
     {
         _loadSymbols = loadSymbols;
     }

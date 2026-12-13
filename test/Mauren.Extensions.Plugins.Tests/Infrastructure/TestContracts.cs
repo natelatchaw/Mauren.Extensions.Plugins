@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using System.Collections.Concurrent;
 
-namespace Mauren.Extensions.Plugins.Test.Infrastructure;
+namespace Mauren.Extensions.Plugins.Tests.Infrastructure;
 
 /// <summary>
 /// Primary plugin contract used across tests.

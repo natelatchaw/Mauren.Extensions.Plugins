@@ -28,51 +28,60 @@ internal sealed class StartupServiceRegistrationStrategy(IConfiguration configur
     private const BindingFlags MethodBindingFlags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
 
     /// <inheritdoc/>
-    public Predicate<Type> ProvidesServices => (Type type) =>
+    public Predicate<Type> ProvidesServices => type =>
     {
+        // If the type is not a class or contains generic parameters
+        if (!type.IsClass || type.ContainsGenericParameters)
+            return false;
+
         // If the type's name does not end in 'Startup'
-        if (type.Name.EndsWith("Startup", StringComparison.OrdinalIgnoreCase) is false)
+        if (!type.Name.EndsWith("Startup", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        // If the type is not a class or is abstract
-        if (!type.IsClass || type.IsAbstract)
-            return false;
-
-        ConstructorInfo? constructorInfo = type.GetConstructor([typeof(IConfiguration)]) ?? type.GetConstructor(Type.EmptyTypes);
-        if (constructorInfo is null)
-            return false;
-
-        // If the type does not have a 'void ConfigureServices(IServiceCollection _)' method
         MethodInfo? methodInfo = FindConfigureServicesMethod(type);
         if (methodInfo is null || methodInfo.ReturnType != typeof(void))
             return false;
 
-        return true;
+        // If the method is static
+        if (methodInfo.IsStatic)
+            return true;
+
+        // If the type is abstract
+        if (type.IsAbstract)
+            return false;
+
+        ConstructorInfo? constructorInfo =
+            type.GetConstructor([typeof(IConfiguration)]) ?? type.GetConstructor(Type.EmptyTypes);
+        
+        return constructorInfo is not null;
     };
 
     /// <inheritdoc/>
     public void Apply(Type type, IServiceCollection services)
     {
-        Object? instance;
-        if (type.GetConstructor([typeof(IConfiguration)]) is not null)
-        {
-            instance = Activator.CreateInstance(type, configuration);
-        }
-        else if (type.GetConstructor(Type.EmptyTypes) is not null)
-        {
-            instance = Activator.CreateInstance(type);
-        }
-        else
-        {
-            throw new InvalidOperationException($"Could not determine appropriate constructor for {type.FullName}");
-        }
-
-        if (instance is null)
+        if (FindConfigureServicesMethod(type) is not MethodInfo methodInfo || methodInfo.ReturnType != typeof(void))
             return;
 
-        // If the instance does not have a ConfigureServices method
-        if (FindConfigureServicesMethod(type) is not MethodInfo methodInfo)
-            return;
+        Object? instance = null;
+        // If the `ConfigureServices` method is not static
+        if (methodInfo is { IsStatic: false })
+        {
+            if (type.GetConstructor([typeof(IConfiguration)]) is not null)
+            {
+                instance = Activator.CreateInstance(type, configuration);
+            }
+            else if (type.GetConstructor(Type.EmptyTypes) is not null)
+            {
+                instance = Activator.CreateInstance(type);
+            }
+            else
+            {
+                throw new InvalidOperationException($"Could not determine appropriate constructor for {type.FullName}");
+            }
+
+            if (instance is null)
+                return;
+        }
 
         // Invoke the ConfigureServices method
         methodInfo.Invoke(instance, [services]);
