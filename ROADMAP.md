@@ -47,7 +47,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
    - [x] `CONC-03`
    - [x] `CONC-04`
 3. [ ] **Day 3 — Blazor / Endpoints Scoping, Performance & Structure:**
-   - [ ] `BUG-05`
+   - [x] `BUG-05`
    - [ ] `BUG-07`
    - [ ] `PERF-01`
    - [ ] `PERF-02`
@@ -78,7 +78,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 | `BUG-02` | **P0** | [x] | `Plugins` / `Endpoints` | Open generic types crash discovery; `static class Startup` rejected despite static method support |
 | `BUG-03` | **P1** | [x] | `Hosting` | `HostedServiceManager` ignores `CancellationToken`s, hardcodes 5s timeout, and stops unstarted services |
 | `BUG-04` | **P1** | [x] | `Plugins` | `ScanAsync` swallows `OperationCanceledException`; missing null/existence guards; virtual `GetPluginId` collisions |
-| `BUG-05` | **P1** | [ ] | `Endpoints` | `CompositeServiceProvider` breaks `IServiceScopeFactory` inside plugins and hides plugin `IEnumerable<T>` items |
+| `BUG-05` | **P1** | [x] | `Endpoints` | `CompositeServiceProvider` breaks `IServiceScopeFactory` inside plugins and hides plugin `IEnumerable<T>` items |
 | `BUG-06` | **P1** | [x] | `Plugins` | `PluginLoadContextBase` unconditionally shares any host-loaded assembly and misses lazily loaded contracts |
 | `BUG-07` | **P1** | [ ] | `Endpoints` | `PluginComponentPropertyActivator` registration-order fragility and Blazor default parity gaps |
 | `BUG-08` | **P2** | [ ] | `Plugins` | `ShadowCopyPluginLoadContextFactory` missing disposed guard, symlink cycle guard, and crash-orphan cleanup |
@@ -201,7 +201,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ---
 
-### [ ] `BUG-05` (`P1`) — `CompositeServiceProvider` Breaks `IServiceScopeFactory` & Hides Plugin `IEnumerable<T>` Items
+### [x] `BUG-05` (`P1`) — `CompositeServiceProvider` Breaks `IServiceScopeFactory` & Hides Plugin `IEnumerable<T>` Items
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Endpoints/Internal/CompositeServiceProvider.cs` (lines 52–133)
 - **Problem / Current Behavior:**
