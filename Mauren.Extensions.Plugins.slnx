@@ -9,7 +9,6 @@
     <File Path="README.md" />
     <File Path="ROADMAP.md" />
   </Folder>
-  <Project Path="Mauren.Extensions.Plugins.Debugging/Mauren.Extensions.Plugins.Debugging.csproj" />
   <Project Path="src/Mauren.Extensions.Plugins.Abstractions/Mauren.Extensions.Plugins.Abstractions.csproj" />
   <Project Path="src/Mauren.Extensions.Plugins.Endpoints/Mauren.Extensions.Plugins.Endpoints.csproj" />
   <Project Path="src/Mauren.Extensions.Plugins.Hosting/Mauren.Extensions.Plugins.Hosting.csproj" />
