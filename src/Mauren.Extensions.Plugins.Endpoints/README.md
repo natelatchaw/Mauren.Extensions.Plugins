@@ -171,7 +171,8 @@ Each request routed to a plugin endpoint (Minimal API or Razor component) create
 This ensures ASP.NET Core and Blazor request-scoped framework services (such as `NavigationManager`, antiforgery, and authentication services) remain bound to the host's HTTP request scope while plugin-specific services resolve seamlessly from the plugin's isolated container.
 
 - Supports keyed services (`IKeyedServiceProvider`) and service probing (`IServiceProviderIsService`, `IServiceProviderIsKeyedService`).
-- For `IEnumerable<T>` (and keyed `IEnumerable<T>`), returns the host's sequence when non-empty and falls back to the plugin's scope otherwise.
+- Resolving `IServiceScopeFactory` returns a composite scope factory (when both host and plugin expose one) that creates paired host and plugin scopes exposed through a composite `IServiceProvider`, disposing the plugin scope before the host scope (supports both `IDisposable` and `IAsyncDisposable`).
+- For `IEnumerable<T>` (and keyed `IEnumerable<T>`), merges host items followed by plugin items into a typed `List<T>`, deduplicating reference-type instances by reference equality while preserving duplicate value types.
 - When the request completes, the plugin's `AsyncServiceScope` is disposed asynchronously and the host's original `HttpContext.RequestServices` is restored.
 
 > **Note:** Because the host request scope is queried first, if the same service type is registered in both the host and a plugin, endpoint parameter injection and Razor `@inject` resolve the host's registration. Dependencies injected into services constructed inside the plugin's own container continue to resolve from the plugin's container.
