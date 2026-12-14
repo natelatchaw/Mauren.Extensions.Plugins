@@ -1,11 +1,13 @@
-﻿using Mauren.Extensions.Plugins;
+﻿using System;
+using System.Collections.Generic;
+using Mauren.Extensions.Plugins;
 using Mauren.Extensions.Plugins.Endpoints;
 using Mauren.Extensions.Plugins.Endpoints.Internal;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using System;
+using Microsoft.Extensions.Options;
 
 // ReSharper disable once CheckNamespace - IEndpointRouteBuilder extensions
 namespace Microsoft.AspNetCore.Builder;
@@ -56,6 +58,7 @@ public static class PluginRazorComponentsEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(endpoints);
 
         IServiceProvider serviceProvider = endpoints.ServiceProvider;
+        // Validate that the PluginRazorComponentsMarker has been registered with DI
         if (serviceProvider.GetService<PluginRazorComponentsMarker<TContract>>() is null)
         {
             throw new InvalidOperationException(
@@ -63,26 +66,41 @@ public static class PluginRazorComponentsEndpointRouteBuilderExtensions
                 $"Please add all the required services by calling 'IServiceCollection.AddPluginRazorComponents<{typeof(TContract).Name}>()' " +
                 "in the application startup code.");
         }
+        // Get the singleton PluginEndpointLifetimeTracker
+        PluginEndpointLifetimeTracker lifetimeTracker =
+            serviceProvider.GetRequiredService<PluginEndpointLifetimeTracker>();
 
+        // Get the ILogger service for the PluginEndpointDataSource
         ILogger<PluginEndpointDataSource<TContract>> logger =
             serviceProvider.GetRequiredService<ILogger<PluginEndpointDataSource<TContract>>>();
+        // Get the IPluginLoader service
         IPluginLoader<TContract> pluginLoader =
             serviceProvider.GetRequiredService<IPluginLoader<TContract>>();
-        PluginComponentRegistry componentRegistry =
-            serviceProvider.GetRequiredService<PluginComponentRegistry>();
+        // Get the IOptionsMonitor service for PluginEndpointOptions
+        IOptionsMonitor<PluginEndpointOptions> optionsMonitor =
+            serviceProvider.GetRequiredService<IOptionsMonitor<PluginEndpointOptions>>();
 
-        RazorComponentEndpointMapper<TRootComponent> mapper = new(configure);
-        PluginEndpointDataSource<TContract> dataSource = new(logger, pluginLoader, serviceProvider, [mapper]);
-        componentRegistry.TrackDisposable(dataSource);
+        // Initialize a new RazorComponentEndpointMapper
+        RazorComponentEndpointMapper<TRootComponent> razorComponentEndpointMapper = new(configure);
+        // Initialize a list of IPluginEndpointMapper implementations
+        List<IPluginEndpointMapper> pluginEndpointMappers =
+        [
+            razorComponentEndpointMapper,
+        ];
 
+        // Initialize a PluginEndpointDataSource
+        PluginEndpointDataSource<TContract> dataSource = new(logger, pluginLoader, serviceProvider,
+            pluginEndpointMappers, optionsMonitor);
+        
+        // Track the lifetime of the PluginEndpointDataSource as IDisposable
+        lifetimeTracker.Track(dataSource);
+        // Add the initialized PluginEndpointDataSource to the endpoint's list of DataSources
         endpoints.DataSources.Add(dataSource);
 
-        return new PluginRazorComponentsEndpointConventionBuilder(
-            dataSource.AddConvention,
-            dataSource.AddFinallyConvention,
-            (Action<RazorComponentsEndpointConventionBuilder> razorConfigure) =>
+        return new PluginRazorComponentsEndpointConventionBuilder(dataSource.AddConvention,
+            dataSource.AddFinallyConvention, razorConfigure =>
             {
-                mapper.AddConfiguration(razorConfigure);
+                razorComponentEndpointMapper.AddConfiguration(razorConfigure);
                 dataSource.RemapLoadedPlugins();
             });
     }

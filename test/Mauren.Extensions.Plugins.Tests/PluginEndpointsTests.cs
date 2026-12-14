@@ -750,44 +750,46 @@ public sealed class PluginEndpointsTests
         }
     }
 
+    private const String SlowEndpointPluginSource = """
+        using System;
+        using System.Threading.Tasks;
+        using Microsoft.AspNetCore.Builder;
+        using Microsoft.AspNetCore.Routing;
+        using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+        public sealed class SlowPlugin : ITestPlugin
+        {
+            public string Name => "Slow";
+        }
+
+        public sealed class SlowEndpointsStartup(TaskCompletionSource<Boolean>[] signals)
+        {
+            public void MapEndpoints(IEndpointRouteBuilder endpoints)
+            {
+                endpoints.MapGet("/plugin/slow", async () =>
+                {
+                    signals[0].TrySetResult(true);
+                    await signals[1].Task;
+                    return "Completed";
+                });
+            }
+        }
+        """;
+
+    private static TaskCompletionSource<Boolean>[] CreateSlowEndpointSignals() =>
+    [
+        new(TaskCreationOptions.RunContinuationsAsynchronously),
+        new(TaskCreationOptions.RunContinuationsAsynchronously),
+    ];
+
     [TestMethod]
     public async Task UnloadAsync_DrainsInFlightRequestAndReturns503ForLateRequest()
     {
-        const String slowEndpointSource = """
-            using System;
-            using System.Threading.Tasks;
-            using Microsoft.AspNetCore.Builder;
-            using Microsoft.AspNetCore.Routing;
-            using Mauren.Extensions.Plugins.Tests.Infrastructure;
-
-            public sealed class SlowPlugin : ITestPlugin
-            {
-                public string Name => "Slow";
-            }
-
-            public sealed class SlowEndpointsStartup(TaskCompletionSource<Boolean>[] signals)
-            {
-                public void MapEndpoints(IEndpointRouteBuilder endpoints)
-                {
-                    endpoints.MapGet("/plugin/slow", async () =>
-                    {
-                        signals[0].TrySetResult(true);
-                        await signals[1].Task;
-                        return "Completed";
-                    });
-                }
-            }
-            """;
-
-        TaskCompletionSource<Boolean>[] signals =
-        [
-            new(TaskCreationOptions.RunContinuationsAsynchronously),
-            new(TaskCreationOptions.RunContinuationsAsynchronously),
-        ];
+        TaskCompletionSource<Boolean>[] signals = CreateSlowEndpointSignals();
 
         TestEventRecorder recorder = new();
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin compiled = workspace.CompilePlugin(slowEndpointSource);
+        CompiledPlugin compiled = workspace.CompilePlugin(SlowEndpointPluginSource);
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
         (WebApplication app, EndpointDataSource dataSource) = CreateWebApp(
@@ -827,6 +829,227 @@ public sealed class PluginEndpointsTests
             Assert.AreEqual(StatusCodes.Status200OK, status);
             Assert.AreEqual("Completed", body);
         }
+    }
+
+    [TestMethod]
+    public async Task UnloadAsync_HonorsConfiguredUnloadDrainTimeout()
+    {
+        TaskCompletionSource<Boolean>[] signals = CreateSlowEndpointSignals();
+
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(SlowEndpointPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        (WebApplication app, EndpointDataSource dataSource) = CreateWebApp(
+            recorder,
+            configureServices: services => services.AddSingleton(signals),
+            configureLoader: options => options.ForwardHostService<TaskCompletionSource<Boolean>[]>(),
+            configureEndpoints: options => options.UnloadDrainTimeout = TimeSpan.FromMilliseconds(50));
+
+        await using (app)
+        {
+            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+            RouteEndpoint routeEndpoint = (RouteEndpoint)dataSource.Endpoints.Single();
+            Task<(Int32 StatusCode, String Body)> inFlightRequest =
+                InvokeEndpointAsync(app.Services, routeEndpoint, "/plugin/slow");
+            await signals[0].Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // Unload must return after the configured 50ms drain timeout even though the request is still blocked
+            await loader.UnloadAsync(id).WaitAsync(TimeSpan.FromSeconds(2));
+
+            signals[1].TrySetResult(true);
+            await inFlightRequest.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [TestMethod]
+    public void UnloadDrainTimeout_RejectsInvalidNegativeValue()
+    {
+        TestEventRecorder recorder = new();
+        using WebApplication app = CreateWebApp(
+            recorder,
+            configureEndpoints: options =>
+            {
+                Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+                    options.UnloadDrainTimeout = TimeSpan.FromSeconds(-1));
+
+                options.UnloadDrainTimeout = Timeout.InfiniteTimeSpan;
+                Assert.AreEqual(Timeout.InfiniteTimeSpan, options.UnloadDrainTimeout);
+            }).App;
+    }
+
+    [TestMethod]
+    public async Task RemapLoadedPlugins_ReusesRequestGateSoInFlightRequestStillDrainsOnUnload()
+    {
+        TaskCompletionSource<Boolean>[] signals = CreateSlowEndpointSignals();
+
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(SlowEndpointPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        (WebApplication app, EndpointDataSource dataSource) = CreateWebApp(
+            recorder,
+            configureServices: services => services.AddSingleton(signals),
+            configureLoader: options => options.ForwardHostService<TaskCompletionSource<Boolean>[]>());
+
+        await using (app)
+        {
+            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+            RouteEndpoint originalEndpoint = (RouteEndpoint)dataSource.Endpoints.Single();
+            Task<(Int32 StatusCode, String Body)> inFlightRequest =
+                InvokeEndpointAsync(app.Services, originalEndpoint, "/plugin/slow");
+            await signals[0].Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // Remap the plugin while a request is executing on the original endpoint snapshot
+            dataSource.GetType()
+                .GetMethod("RemapLoadedPlugins", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(dataSource, null);
+
+            Task unloadTask = loader.UnloadAsync(id);
+            await Task.Delay(50);
+            Assert.IsFalse(unloadTask.IsCompleted,
+                "UnloadAsync must still wait for an in-flight request that began before RemapLoadedPlugins.");
+
+            signals[1].TrySetResult(true);
+            (Int32 status, String body) = await inFlightRequest.WaitAsync(TimeSpan.FromSeconds(5));
+            await unloadTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.AreEqual(StatusCodes.Status200OK, status);
+            Assert.AreEqual("Completed", body);
+        }
+    }
+
+    [TestMethod]
+    public void MapPluginEndpoints_WithoutAddPluginEndpoints_ThrowsHelpfulInvalidOperationException()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+
+        using WebApplication app = builder.Build();
+        InvalidOperationException exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
+            app.MapPluginEndpoints<ITestPlugin>());
+
+        StringAssert.Contains(exception.Message, "AddPluginEndpoints<ITestPlugin>()");
+    }
+
+    [TestMethod]
+    public async Task MapPluginEndpoints_CalledOnTwoGroups_KeepsConventionsIsolated()
+    {
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(BasicEndpointsPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(recorder);
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration, options =>
+        {
+            options.ForwardHostService<TestEventRecorder>();
+        });
+        builder.Services.AddPluginEndpoints<ITestPlugin>();
+
+        await using WebApplication app = builder.Build();
+        RouteGroupBuilder groupA = app.MapGroup("/group-a");
+        groupA.MapPluginEndpoints<ITestPlugin>().WithMetadata("GroupAOnly");
+
+        RouteGroupBuilder groupB = app.MapGroup("/group-b");
+        groupB.MapPluginEndpoints<ITestPlugin>().WithMetadata("GroupBOnly");
+
+        IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        RouteEndpoint[] endpoints = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(ds => ds.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Where(ep => ep.RoutePattern.RawText?.Contains("/plugin/hello", StringComparison.Ordinal) == true)
+            .ToArray();
+
+        Assert.AreEqual(2, endpoints.Length);
+
+        RouteEndpoint endpointA = endpoints.Single(ep => ep.RoutePattern.RawText == "/group-a/plugin/hello");
+        RouteEndpoint endpointB = endpoints.Single(ep => ep.RoutePattern.RawText == "/group-b/plugin/hello");
+
+        CollectionAssert.Contains(endpointA.Metadata.OfType<String>().ToList(), "GroupAOnly");
+        CollectionAssert.DoesNotContain(endpointA.Metadata.OfType<String>().ToList(), "GroupBOnly");
+
+        CollectionAssert.Contains(endpointB.Metadata.OfType<String>().ToList(), "GroupBOnly");
+        CollectionAssert.DoesNotContain(endpointB.Metadata.OfType<String>().ToList(), "GroupAOnly");
+    }
+
+    [TestMethod]
+    public async Task MapPluginEndpoints_MultipleCalls_DisposesAllDataSourcesOnHostShutdown()
+    {
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(BasicEndpointsPluginSource);
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(recorder);
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration, options =>
+        {
+            options.ForwardHostService<TestEventRecorder>();
+        });
+        builder.Services.AddPluginEndpoints<ITestPlugin>();
+
+        EndpointDataSource[] dataSources;
+        WebApplication app = builder.Build();
+        Int32 beforeCount = ((IEndpointRouteBuilder)app).DataSources.Count;
+        app.MapGroup("/v1").MapPluginEndpoints<ITestPlugin>();
+        app.MapGroup("/v2").MapPluginEndpoints<ITestPlugin>();
+        dataSources = ((IEndpointRouteBuilder)app).DataSources.Skip(beforeCount).ToArray();
+
+        Assert.AreEqual(2, dataSources.Length);
+
+        IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        foreach (EndpointDataSource dataSource in dataSources)
+        {
+            Assert.AreEqual(1, dataSource.Endpoints.Count);
+        }
+
+        await app.DisposeAsync();
+
+        // Both per-call data sources should have been disposed by PluginEndpointLifetimeTracker on shutdown
+        foreach (EndpointDataSource dataSource in dataSources)
+        {
+            Assert.AreEqual(0, dataSource.Endpoints.Count);
+        }
+    }
+
+    [TestMethod]
+    public async Task AddPluginEndpoints_RepeatedCalls_ComposeOptions()
+    {
+        Boolean firstCalled = false;
+        Boolean secondCalled = false;
+
+        TestEventRecorder recorder = new();
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(recorder);
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginEndpoints<ITestPlugin>(options =>
+        {
+            firstCalled = true;
+            options.UnloadDrainTimeout = TimeSpan.FromSeconds(7);
+        });
+        builder.Services.AddPluginEndpoints<ITestPlugin>(options =>
+        {
+            secondCalled = true;
+            options.EndpointRegistrationStrategy = new CustomEndpointStrategy();
+        });
+
+        await using WebApplication app = builder.Build();
+        app.MapPluginEndpoints<ITestPlugin>();
+
+        Assert.IsTrue(firstCalled);
+        Assert.IsTrue(secondCalled);
     }
 
     private sealed class CustomEndpointStrategy : IEndpointRegistrationStrategy

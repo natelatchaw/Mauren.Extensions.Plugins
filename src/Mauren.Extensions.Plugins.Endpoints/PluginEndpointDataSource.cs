@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using System;
 using System.Collections.Generic;
@@ -24,6 +25,16 @@ namespace Mauren.Extensions.Plugins.Endpoints;
 internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, IPluginLifecycleHandler<TContract>, IDisposable
 {
     /// <summary>
+    /// The named-options key used to isolate <see cref="PluginEndpointOptions"/> for <typeparamref name="TContract"/>.
+    /// </summary>
+    internal static readonly String OptionsName = typeof(TContract).FullName ?? typeof(TContract).Name;
+
+    /// <summary>
+    /// The default maximum time to wait for in-flight HTTP requests to drain on plugin unload.
+    /// </summary>
+    private static readonly TimeSpan DefaultUnloadDrainTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// The logger used to record endpoint registration, removal, and mapping errors.
     /// </summary>
     private readonly ILogger<PluginEndpointDataSource<TContract>> _logger;
@@ -44,6 +55,15 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     private readonly IPluginLoader<TContract> _pluginLoader;
 
     /// <summary>
+    /// Optional options monitor used to configure endpoint registration and unload draining behavior.
+    /// </summary>
+    ///
+    /// <remarks>
+    /// When <see langword="null"/>, a 5-second unload drain timeout is used.
+    /// </remarks>
+    private readonly IOptionsMonitor<PluginEndpointOptions>? _optionsMonitor;
+
+    /// <summary>
     /// The subscription handle used to unsubscribe from <see cref="_pluginLoader"/> on disposal.
     /// </summary>
     private readonly IDisposable _subscription;
@@ -61,11 +81,6 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     private readonly Dictionary<String, PluginEntry> _pluginEndpoints;
 
     /// <summary>
-    /// The flattened immutable snapshot of all active plugin endpoints.
-    /// </summary>
-    private IReadOnlyList<Endpoint> _endpoints;
-
-    /// <summary>
     /// Standard endpoint conventions registered via <see cref="PluginEndpointConventionBuilder.Add"/>.
     /// </summary>
     private readonly List<Action<EndpointBuilder>> _conventions = [];
@@ -74,6 +89,11 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// Final endpoint conventions registered via <see cref="PluginEndpointConventionBuilder.Finally"/>.
     /// </summary>
     private readonly List<Action<EndpointBuilder>> _finallyConventions = [];
+
+    /// <summary>
+    /// The flattened immutable snapshot of all active plugin endpoints.
+    /// </summary>
+    private IReadOnlyList<Endpoint> _endpoints;
 
     /// <summary>
     /// The cancellation token source backing <see cref="_changeToken"/>.
@@ -110,14 +130,22 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// <param name="endpointMappers">
     /// The collection of <see cref="IPluginEndpointMapper"/> instances used to discover and map endpoints from plugin assemblies.
     /// </param>
+    ///
+    /// <param name="optionsMonitor">
+    /// Optional <see cref="IOptionsMonitor{TOptions}"/> supplying <see cref="PluginEndpointOptions"/>
+    /// (such as <see cref="PluginEndpointOptions.UnloadDrainTimeout"/>).
+    /// Defaults to a 5-second unload drain timeout when <see langword="null"/>.
+    /// </param>
     internal PluginEndpointDataSource(ILogger<PluginEndpointDataSource<TContract>> logger,
         IPluginLoader<TContract> pluginLoader, IServiceProvider hostServiceProvider,
-        IReadOnlyList<IPluginEndpointMapper> endpointMappers)
+        IReadOnlyList<IPluginEndpointMapper> endpointMappers,
+        IOptionsMonitor<PluginEndpointOptions>? optionsMonitor = null)
     {
         _logger = logger;
         _pluginLoader = pluginLoader;
         _hostServiceProvider = hostServiceProvider;
         _endpointMappers = endpointMappers;
+        _optionsMonitor = optionsMonitor;
 
         _lock = new();
         _pluginEndpoints = [];
@@ -224,7 +252,12 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         PluginRequestGate? gate = Unregister(plugin);
         if (gate is not null)
         {
-            await gate.DrainAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+            TimeSpan unloadDrainTimeout = _optionsMonitor?.Get(OptionsName) switch
+            {
+                { } options => options.UnloadDrainTimeout,
+                _ => DefaultUnloadDrainTimeout,
+            };
+            await gate.DrainAsync(unloadDrainTimeout, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -302,7 +335,22 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     {
         try
         {
-            PluginRequestGate gate = new();
+            PluginRequestGate? existingGate;
+            lock (_lock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                existingGate = _pluginEndpoints.TryGetValue(pluginContext.Id, out PluginEntry? existingEntry)
+                    ? existingEntry.Gate
+                    : null;
+            }
+
+            // Reuse the existing gate when remapping a live plugin so in-flight requests
+            // from the previous endpoint snapshot are still drained on unload
+            PluginRequestGate gate = existingGate ?? new PluginRequestGate();
             // Initialize a new endpoint route builder via the plugin context's service provider
             PluginEndpointRouteBuilder endpointRouteBuilder = new(pluginContext.Provider, gate);
             IReadOnlyList<Assembly> assemblies = pluginContext.Context.Assemblies.ToList();
@@ -329,6 +377,14 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
                 }
 
                 Boolean hadPrevious = _pluginEndpoints.TryGetValue(pluginContext.Id, out PluginEntry? previousEntry);
+                // If we attempted to reuse a gate but the plugin was unloaded or replaced while mapping,
+                // abort instead of resurrecting stale endpoints with a potentially drained gate
+                if (existingGate is not null &&
+                    (previousEntry is null || ReferenceEquals(previousEntry.Gate, existingGate) is false))
+                {
+                    return;
+                }
+
                 // Store the built endpoints under the plugin context's ID
                 _pluginEndpoints[pluginContext.Id] = new PluginEntry(endpoints, gate);
 

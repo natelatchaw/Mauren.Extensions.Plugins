@@ -1,7 +1,8 @@
-﻿using Mauren.Extensions.Plugins.Endpoints;
+﻿using System;
+using Mauren.Extensions.Plugins.Endpoints;
 using Mauren.Extensions.Plugins.Endpoints.Internal;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using System;
+using Microsoft.Extensions.Options;
 
 // ReSharper disable once CheckNamespace - Dependency Injection extensions
 namespace Microsoft.Extensions.DependencyInjection;
@@ -27,6 +28,12 @@ public static class PluginRazorComponentsServiceCollectionExtensions
     /// The <see cref="IServiceCollection"/> to add services to.
     /// </param>
     ///
+    /// <param name="configureOptions">
+    /// An optional delegate to configure <see cref="PluginEndpointOptions"/> (such as
+    /// <see cref="PluginEndpointOptions.UnloadDrainTimeout"/>) for <typeparamref name="TContract"/>.
+    /// Multiple calls compose cleanly via <c>Microsoft.Extensions.Options</c>.
+    /// </param>
+    ///
     /// <returns>
     /// The <see cref="IServiceCollection"/> for chaining.
     /// </returns>
@@ -39,16 +46,35 @@ public static class PluginRazorComponentsServiceCollectionExtensions
     /// calling <see cref="AddPluginRazorComponents{TContract}"/> alone is sufficient to enable
     /// composite DI scoping.
     /// </remarks>
-    public static IServiceCollection AddPluginRazorComponents<TContract>(this IServiceCollection services)
+    public static IServiceCollection AddPluginRazorComponents<TContract>(this IServiceCollection services,
+        Action<PluginEndpointOptions>? configureOptions = null)
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        String optionsName = PluginEndpointDataSource<TContract>.OptionsName;
+        OptionsBuilder<PluginEndpointOptions> optionsBuilder = services.AddOptions<PluginEndpointOptions>(optionsName);
+        if (configureOptions is not null)
+        {
+            // Apply the caller's action to the plugin endpoint options instance
+            optionsBuilder.Configure(configureOptions);
+        }
+
+        // Register the PluginComponentRegistry service
         services.TryAddSingleton<PluginComponentRegistry>();
-        services.TryAddSingleton<IPluginComponentAssemblies>((IServiceProvider serviceProvider) =>
+        // Register IPluginComponentAssemblies to return the singleton PluginComponentRegistry service
+        services.TryAddSingleton<IPluginComponentAssemblies>(serviceProvider =>
             serviceProvider.GetRequiredService<PluginComponentRegistry>());
+        // Register the PluginComponentScopeCache
         services.TryAddScoped<PluginComponentScopeCache>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPluginComponentSource, PluginComponentSource<TContract>>());
+        // Register a new PluginComponentSource service for the provided TContract
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IPluginComponentSource, PluginComponentSource<TContract>>());
+        
+        // Register the PluginRazorComponentsMarker to signify that AddPluginRazorComponents has been registered with DI
         services.TryAddSingleton<PluginRazorComponentsMarker<TContract>>();
+        // Register the PluginEndpointLifetimeTracker to handle disposal of created data sources on shutdown
+        services.TryAddSingleton<PluginEndpointLifetimeTracker>();
+        
         PluginComponentPropertyActivator.Register(services);
 
         return services;

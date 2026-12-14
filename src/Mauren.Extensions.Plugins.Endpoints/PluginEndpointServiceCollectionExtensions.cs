@@ -1,10 +1,8 @@
-﻿using Mauren.Extensions.Plugins;
+﻿using System;
 using Mauren.Extensions.Plugins.Endpoints;
 using Mauren.Extensions.Plugins.Endpoints.Internal;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging;
-using System;
-using System.Collections.Generic;
+using Microsoft.Extensions.Options;
 
 // ReSharper disable once CheckNamespace - Dependency Injection extensions
 namespace Microsoft.Extensions.DependencyInjection;
@@ -15,7 +13,8 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class PluginEndpointServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers a <see cref="PluginEndpointDataSource{TContract}"/> for the given plugin contract.
+    /// Registers the services and named options required to dynamically discover and map
+    /// endpoints exposed by <typeparamref name="TContract"/> plugins.
     /// </summary>
     ///
     /// <typeparam name="TContract">
@@ -27,7 +26,9 @@ public static class PluginEndpointServiceCollectionExtensions
     /// </param>
     ///
     /// <param name="configureOptions">
-    /// An optional delegate to configure custom endpoint options or registration strategies.
+    /// An optional delegate to configure <see cref="PluginEndpointOptions"/> (such as custom
+    /// registration strategies or unload drain timeouts) for <typeparamref name="TContract"/>.
+    /// Multiple calls compose cleanly via <c>Microsoft.Extensions.Options</c>.
     /// </param>
     ///
     /// <returns>
@@ -38,31 +39,32 @@ public static class PluginEndpointServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        // Construct a plugin endpoint options instance
-        PluginEndpointOptions options = new();
-        // Apply the caller's action to the plugin endpoint options instance
-        configureOptions?.Invoke(options);
-
-        // Try to add the plugin endpoint data source as a singleton service
-        services.TryAddSingleton<PluginEndpointDataSource<TContract>>((IServiceProvider serviceProvider) =>
+        String optionsName = PluginEndpointDataSource<TContract>.OptionsName;
+        OptionsBuilder<PluginEndpointOptions> optionsBuilder = services.AddOptions<PluginEndpointOptions>(optionsName);
+        if (configureOptions is not null)
         {
-            ILogger<PluginEndpointDataSource<TContract>> logger =
-                serviceProvider.GetRequiredService<ILogger<PluginEndpointDataSource<TContract>>>();
-            IPluginLoader<TContract> pluginLoader = serviceProvider.GetRequiredService<IPluginLoader<TContract>>();
+            // Apply the caller's action to the plugin endpoint options instance
+            optionsBuilder.Configure(configureOptions);
+        }
+        
+        // Register the PluginComponentRegistry service
+        services.TryAddSingleton<PluginComponentRegistry>();
+        // Register IPluginComponentAssemblies to return the singleton PluginComponentRegistry service
+        services.TryAddSingleton<IPluginComponentAssemblies>(serviceProvider =>
+            serviceProvider.GetRequiredService<PluginComponentRegistry>());
+        // Register the PluginComponentScopeCache
+        services.TryAddScoped<PluginComponentScopeCache>();
+        // Register a new PluginComponentSource service for the provided TContract
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IPluginComponentSource, PluginComponentSource<TContract>>());
 
-            // Get the endpoint registration strategy if provided via options (or the default strategy)
-            IEndpointRegistrationStrategy endpointRegistrationStrategy =
-                options.EndpointRegistrationStrategy ?? new StartupEndpointRegistrationStrategy();
+        // Register the PluginEndpointsMarker to signify that AddPluginEndpoints has been registered with DI
+        services.TryAddSingleton<PluginEndpointsMarker<TContract>>();
+        // Register the PluginEndpointLifetimeTracker to handle disposal of created data sources on shutdown
+        services.TryAddSingleton<PluginEndpointLifetimeTracker>();
+        
+        PluginComponentPropertyActivator.Register(services);
 
-            List<IPluginEndpointMapper> mappers =
-            [
-                new TypeEndpointRegistrationMapper(endpointRegistrationStrategy),
-            ];
-
-            return new PluginEndpointDataSource<TContract>(logger, pluginLoader, serviceProvider, mappers);
-        });
-
-        // Return the service collection for chaining
         return services;
     }
 }

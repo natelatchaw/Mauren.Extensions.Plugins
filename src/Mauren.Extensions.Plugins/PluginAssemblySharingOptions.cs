@@ -22,6 +22,21 @@ public sealed class PluginAssemblySharingOptions
     /// </summary>
     public HashSet<String> SharedAssemblyNames { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    internal PluginAssemblySharingOptions Clone()
+    {
+        PluginAssemblySharingOptions copy = new()
+        {
+            Mode = this.Mode,
+        };
+        
+        foreach (String assemblyName in SharedAssemblyNames)
+        {
+            copy.SharedAssemblyNames.Add(assemblyName);
+        }
+
+        return copy;
+    }
+
     /// <summary>
     /// Marks the specified assembly name as shared with the host's default load context.
     /// </summary>

@@ -1,6 +1,6 @@
-﻿using Microsoft.Extensions.DependencyInjection;
-using System;
+﻿using System;
 using System.Collections.Generic;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -40,16 +40,22 @@ public sealed class PluginLoaderOptions
     /// to copy or propagate into loaded plugin child containers.
     /// </summary>
     internal IEnumerable<ServiceDescriptor>? HostServiceDescriptors { get; private set; }
-
+    
     /// <summary>
-    /// Gets or sets a contract-specific <see cref="IPluginLoadContextFactory"/> overriding
-    /// the default factory registered in dependency injection.
+    /// Per-contract delegates configuring <see cref="PluginAssemblySharingOptions"/> on top of
+    /// the global DI defaults.
     /// </summary>
-    internal IPluginLoadContextFactory? LoadContextFactory { get; private set; }
+    internal List<Action<PluginAssemblySharingOptions>> AssemblySharingConfigurators { get; } = [];
+    
+    /// <summary>
+    /// Gets a delegate that lazily creates or resolves a contract-specific
+    /// <see cref="IPluginLoadContextFactory"/> overriding the default factory registered in dependency injection.
+    /// </summary>
+    internal Func<IServiceProvider, PluginAssemblySharingOptions, IPluginLoadContextFactory>? LoadContextFactoryProvider { get; private set; }
 
     /// <summary>
-    /// Indicates whether <see cref="LoadContextFactory"/> was constructed by this options instance
-    /// and should be disposed when the owning <see cref="PluginLoader{TContract}"/> is disposed.
+    /// Indicates whether the factory created by <see cref="LoadContextFactoryProvider"/> was constructed
+    /// by this options instance and should be disposed when the owning <see cref="PluginLoader{TContract}"/> is disposed.
     /// </summary>
     internal Boolean OwnsLoadContextFactory { get; private set; }
 
@@ -152,6 +158,26 @@ public sealed class PluginLoaderOptions
         HostServiceDescriptors = descriptors;
         return this;
     }
+    
+    /// <summary>
+    /// Configures assembly sharing options for this plugin contract on top of any global defaults
+    /// registered via <c>ConfigurePluginAssemblySharing</c>.
+    /// </summary>
+    ///
+    /// <param name="configure">
+    /// A callback to configure <see cref="PluginAssemblySharingOptions"/>.
+    /// </param>
+    ///
+    /// <returns>
+    /// This <see cref="PluginLoaderOptions"/> instance for chaining.
+    /// </returns>
+    public PluginLoaderOptions ConfigureAssemblySharing(Action<PluginAssemblySharingOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+
+        AssemblySharingConfigurators.Add(configure);
+        return this;
+    }
 
     /// <summary>
     /// Configures a contract-specific <see cref="IPluginLoadContextFactory"/> overriding the
@@ -170,7 +196,7 @@ public sealed class PluginLoaderOptions
     {
         ArgumentNullException.ThrowIfNull(factory);
 
-        LoadContextFactory = factory;
+        LoadContextFactoryProvider = (_, _) => factory;
         OwnsLoadContextFactory = false;
         return this;
     }
@@ -191,7 +217,8 @@ public sealed class PluginLoaderOptions
     /// </returns>
     public PluginLoaderOptions UseInMemoryLoading(Boolean loadSymbols = true)
     {
-        LoadContextFactory = new InMemoryPluginLoadContextFactory(loadSymbols);
+        LoadContextFactoryProvider = (_, sharingOptions) =>
+            new InMemoryPluginLoadContextFactory(loadSymbols, sharingOptions);
         OwnsLoadContextFactory = true;
         return this;
     }
@@ -211,9 +238,12 @@ public sealed class PluginLoaderOptions
     /// </returns>
     public PluginLoaderOptions UseShadowCopying(Action<ShadowCopyOptions>? configure = null)
     {
-        ShadowCopyOptions shadowCopyOptions = new();
-        configure?.Invoke(shadowCopyOptions);
-        LoadContextFactory = new ShadowCopyPluginLoadContextFactory(shadowCopyOptions);
+        LoadContextFactoryProvider = (_, sharingOptions) =>
+        {
+            ShadowCopyOptions shadowCopyOptions = new();
+            configure?.Invoke(shadowCopyOptions);
+            return new ShadowCopyPluginLoadContextFactory(shadowCopyOptions, sharingOptions);
+        };
         OwnsLoadContextFactory = true;
         return this;
     }

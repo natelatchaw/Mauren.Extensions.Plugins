@@ -18,7 +18,7 @@ var app = builder.Build();
 app.MapPluginEndpoints<IMyPlugin>();
 ```
 
-`AddPluginEndpoints<TContract>` registers a contract-specific `EndpointDataSource` singleton (via `TryAddSingleton`), and `MapPluginEndpoints<TContract>` attaches it to the host's `IEndpointRouteBuilder`. The data source subscribes to `IPluginLoader<TContract>` and signals ASP.NET Core routing via an `IChangeToken` whenever plugins load, reload, or unload.
+`AddPluginEndpoints<TContract>` registers the required services and contract-scoped named options (via `Microsoft.Extensions.Options` / `IOptionsMonitor<PluginEndpointOptions>`), so repeated calls compose cleanly without overwriting other contracts. Each call to `MapPluginEndpoints<TContract>` creates a dedicated `EndpointDataSource` with isolated conventions and tracks it for disposal on host shutdown. Each data source subscribes to `IPluginLoader<TContract>` and signals ASP.NET Core routing via an `IChangeToken` whenever plugins load, reload, or unload.
 
 Plugins loaded before `MapPluginEndpoints<TContract>` is called are picked up automatically, so you can scan for plugins either before or after mapping endpoints. If a reloaded plugin maps no endpoints, any endpoints previously registered for that plugin are cleared. Errors while mapping a plugin's endpoints are logged and do not affect other plugins.
 
@@ -198,21 +198,24 @@ public class MyEndpointStrategy : IEndpointRegistrationStrategy
 }
 ```
 
-Register your custom strategy via `PluginEndpointOptions` (`Mauren.Extensions.Plugins.Endpoints`):
+Register your custom strategy or configure graceful unload draining via `PluginEndpointOptions` (`Mauren.Extensions.Plugins.Endpoints`):
 
 ```csharp
 builder.Services.AddPluginEndpoints<IMyPlugin>(options =>
 {
     options.EndpointRegistrationStrategy = new MyEndpointStrategy();
+    options.UnloadDrainTimeout = TimeSpan.FromSeconds(10); // default: 5s
 });
 ```
+
+`UnloadDrainTimeout` is read live via `IOptionsMonitor<PluginEndpointOptions>` on each plugin unload. In-flight requests already admitted to a plugin endpoint are drained up to the configured timeout before container disposal; late requests racing route matching receive `503 Service Unavailable`.
 
 ## Registration API Summary
 
 | Method | Target | Description |
 | --- | --- | --- |
-| `AddPluginEndpoints<TContract>(configureOptions)` | `IServiceCollection` | Registers dynamic Minimal API endpoint discovery for `TContract` plugins (`PluginEndpointOptions.EndpointRegistrationStrategy` defaults to the built-in `Startup` convention). |
-| `MapPluginEndpoints<TContract>()` | `IEndpointRouteBuilder` | Attaches the `TContract` Minimal API endpoint data source and returns a `PluginEndpointConventionBuilder`. |
+| `AddPluginEndpoints<TContract>(configureOptions)` | `IServiceCollection` | Registers dynamic Minimal API endpoint services and named `PluginEndpointOptions` for `TContract` plugins (`EndpointRegistrationStrategy` defaults to the built-in `Startup` convention; `UnloadDrainTimeout` defaults to 5s). |
+| `MapPluginEndpoints<TContract>()` | `IEndpointRouteBuilder` | Attaches a dedicated `TContract` Minimal API endpoint data source (with isolated conventions and host-shutdown disposal tracking) and returns a `PluginEndpointConventionBuilder`. |
 | `AddPluginRazorComponents<TContract>()` | `IServiceCollection` | Registers `IPluginComponentAssemblies` for `<Router AdditionalAssemblies>`, composite host/plugin `@inject` scoping (SSR, Interactive Server circuits, and child widgets), and plugin unload scope eviction. |
 | `MapPluginRazorComponents<TContract, TRootComponent>(configure)` | `IEndpointRouteBuilder` | Dynamically maps routable (`@page`) plugin Razor components inside `TRootComponent` and returns a `PluginRazorComponentsEndpointConventionBuilder` (supporting `.AddInteractiveServerRenderMode()`, `MapGroup`, and standard endpoint conventions). |
 

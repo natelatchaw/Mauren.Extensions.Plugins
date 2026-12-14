@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
 
@@ -33,7 +34,11 @@ public static class PluginServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         // Try to add the plugin load context factory as a singleton service
-        services.TryAddSingleton<IPluginLoadContextFactory, PluginLoadContextFactory>();
+        services.TryAddSingleton<IPluginLoadContextFactory>(serviceProvider =>
+        {
+            PluginAssemblySharingOptions sharingOptions = ResolveSharingOptions(serviceProvider);
+            return new PluginLoadContextFactory(sharingOptions);
+        });
 
         // Try to add the plugin container factory as a singleton service
         services.TryAddSingleton<IPluginContainerFactory, PluginContainerFactory>();
@@ -105,10 +110,28 @@ public static class PluginServiceCollectionExtensions
                         _ => new NullLogger<PluginLoader<TContract>>(),
                     };
 
-                IPluginLoadContextFactory pluginLoadContextFactory =
-                    options.LoadContextFactory ?? serviceProvider.GetRequiredService<IPluginLoadContextFactory>();
-                Boolean ownsLoadContextFactory =
-                    options.LoadContextFactory is not null && options.OwnsLoadContextFactory;
+                PluginAssemblySharingOptions sharingOptions =
+                    ResolveSharingOptions(serviceProvider, options.AssemblySharingConfigurators);
+                
+                IPluginLoadContextFactory pluginLoadContextFactory;
+                Boolean ownsLoadContextFactory;
+                if (options.LoadContextFactoryProvider is { } factoryProvider)
+                {
+                    pluginLoadContextFactory = factoryProvider.Invoke(serviceProvider, sharingOptions);
+                    ownsLoadContextFactory = options.OwnsLoadContextFactory;
+                }
+                else if (options.AssemblySharingConfigurators.Count > 0)
+                {
+                    // Per-contract sharing override without a custom Use* strategy:
+                    // create a contract-specific default factory so we don't ignore the override
+                    pluginLoadContextFactory = new PluginLoadContextFactory(sharingOptions);
+                    ownsLoadContextFactory = false;
+                }
+                else
+                {
+                    pluginLoadContextFactory = serviceProvider.GetRequiredService<IPluginLoadContextFactory>();
+                    ownsLoadContextFactory = false;
+                }
 
                 IPluginContainerFactory pluginContainerFactory =
                     serviceProvider.GetRequiredService<IPluginContainerFactory>();
@@ -165,8 +188,11 @@ public static class PluginServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        ServiceDescriptor serviceDescriptor = ServiceDescriptor.Singleton<IPluginLoadContextFactory>(
-            new InMemoryPluginLoadContextFactory(loadSymbols));
+        ServiceDescriptor serviceDescriptor = ServiceDescriptor.Singleton<IPluginLoadContextFactory>(serviceProvider =>
+        {
+            PluginAssemblySharingOptions sharingOptions = ResolveSharingOptions(serviceProvider);
+            return new InMemoryPluginLoadContextFactory(loadSymbols, sharingOptions);
+        });
         services.Replace(serviceDescriptor);
 
         return services;
@@ -195,11 +221,15 @@ public static class PluginServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        ShadowCopyOptions options = new();
-        configure?.Invoke(options);
-        ServiceDescriptor serviceDescriptor =
-            ServiceDescriptor.Singleton<IPluginLoadContextFactory>(_ =>
-                new ShadowCopyPluginLoadContextFactory(options));
+        ServiceDescriptor serviceDescriptor = ServiceDescriptor.Singleton<IPluginLoadContextFactory>(serviceProvider =>
+        {
+            ShadowCopyOptions shadowCopyOptions = new();
+            configure?.Invoke(shadowCopyOptions);
+
+            PluginAssemblySharingOptions sharingOptions = ResolveSharingOptions(serviceProvider);
+            
+            return new ShadowCopyPluginLoadContextFactory(shadowCopyOptions, sharingOptions);
+        });
         services.Replace(serviceDescriptor);
 
         return services;
@@ -229,6 +259,32 @@ public static class PluginServiceCollectionExtensions
         ServiceDescriptor serviceDescriptor = ServiceDescriptor.Singleton<IPluginLoadContextFactory, TFactory>();
         services.Replace(serviceDescriptor);
 
+        return services;
+    }
+    
+    /// <summary>
+    /// Configures default <see cref="PluginAssemblySharingOptions"/> applied to plugin load context
+    /// factories registered in <paramref name="services"/>.
+    /// </summary>
+    ///
+    /// <param name="services">
+    /// The <see cref="IServiceCollection"/> to configure.
+    /// </param>
+    ///
+    /// <param name="configure">
+    /// A callback to configure <see cref="PluginAssemblySharingOptions"/>.
+    /// </param>
+    ///
+    /// <returns>
+    /// The <see cref="IServiceCollection"/> for chaining.
+    /// </returns>
+    public static IServiceCollection ConfigurePluginAssemblySharing(this IServiceCollection services,
+        Action<PluginAssemblySharingOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        services.AddOptions<PluginAssemblySharingOptions>().Configure(configure);
         return services;
     }
 
@@ -372,5 +428,38 @@ public static class PluginServiceCollectionExtensions
         }
 
         return descriptors;
+    }
+
+    /// <summary>
+    /// Resolves effective <see cref="PluginAssemblySharingOptions"/> by cloning any global DI defaults
+    /// and applying optional per-contract configurators.
+    /// </summary>
+    ///
+    /// <param name="serviceProvider">
+    /// The host application's <see cref="IServiceProvider"/>.
+    /// </param>
+    ///
+    /// <param name="perContractConfigurators">
+    /// Optional per-contract callbacks to apply on top of the global defaults.
+    /// </param>
+    ///
+    /// <returns>
+    /// A new <see cref="PluginAssemblySharingOptions"/> instance.
+    /// </returns>
+    private static PluginAssemblySharingOptions ResolveSharingOptions(IServiceProvider serviceProvider,
+        IReadOnlyList<Action<PluginAssemblySharingOptions>>? perContractConfigurators = null)
+    {
+        IOptions<PluginAssemblySharingOptions>? globalOptions = serviceProvider.GetService<IOptions<PluginAssemblySharingOptions>>();
+        PluginAssemblySharingOptions effective = globalOptions?.Value.Clone() ?? new PluginAssemblySharingOptions();
+
+        if (perContractConfigurators is not null)
+        {
+            foreach (Action<PluginAssemblySharingOptions> configure in perContractConfigurators)
+            {
+                configure.Invoke(effective);
+            }
+        }
+
+        return effective;
     }
 }

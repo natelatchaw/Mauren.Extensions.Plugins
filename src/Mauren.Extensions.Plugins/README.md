@@ -93,38 +93,31 @@ builder.Services.AddPluginLoader<INativeMediaPlugin>(builder.Configuration, opti
 
 Plugin load contexts default to **`PluginAssemblySharingMode.Isolated`**: each plugin loads its own copy of shipped dependencies, while explicitly shared assemblies delegate to `AssemblyLoadContext.Default` (even if the host has not lazily loaded them yet).
 
-Use `PluginAssemblySharingOptions` to declare shared contracts or opt into the legacy `HostFirst` mode:
+Configure sharing globally via `ConfigurePluginAssemblySharing` on `IServiceCollection`, and/or override it per contract via `ConfigureAssemblySharing` on `PluginLoaderOptions` (works in any fluent order alongside `UseInMemoryLoading` / `UseShadowCopying`):
 
 ```csharp
 using Mauren.Extensions.Plugins;
 
-// Isolated (default): keep third-party plugin dependencies isolated,
-// while sharing common abstractions and your plugin contract assembly.
-var isolatedOptions = new PluginAssemblySharingOptions()
-    .ShareCommonAbstractions()
-    .ShareAssembly<IMyPlugin>();
-
-builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration, options =>
+// Global default for all plugin contracts (Isolated by default):
+builder.Services.ConfigurePluginAssemblySharing(sharing =>
 {
-    options.UseLoadContextFactory(new PluginLoadContextFactory(isolatedOptions));
+    sharing.Mode = PluginAssemblySharingMode.Isolated;
+    sharing.ShareCommonAbstractions()
+           .ShareAssembly<IMyPlugin>();
+});
+
+// Per-contract override (clones global defaults so other contracts are unaffected):
+builder.Services.AddPluginLoader<ILegacyPlugin>(builder.Configuration, options =>
+{
+    options.ConfigureAssemblySharing(sharing =>
+           {
+               sharing.Mode = PluginAssemblySharingMode.HostFirst;
+           })
+           .UseShadowCopying();
 });
 ```
 
-```csharp
-// HostFirst (opt-in): reuse any assembly already loaded by the host.
-// Note: prevents plugins from isolating different versions of host-loaded libraries.
-var hostFirstOptions = new PluginAssemblySharingOptions
-{
-    Mode = PluginAssemblySharingMode.HostFirst,
-};
-
-builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration, options =>
-{
-    options.UseLoadContextFactory(new PluginLoadContextFactory(hostFirstOptions));
-});
-```
-
-The same `PluginAssemblySharingOptions` can also be passed to `InMemoryPluginLoadContextFactory` and `ShadowCopyPluginLoadContextFactory`.
+Global `UseInMemoryPluginLoading(...)` and `UseShadowCopyPluginLoading(...)` automatically pick up the DI-configured `PluginAssemblySharingOptions`. The same `PluginAssemblySharingOptions` can also be passed directly to `PluginLoadContextFactory`, `InMemoryPluginLoadContextFactory`, and `ShadowCopyPluginLoadContextFactory` when instantiating them outside DI.
 
 > **Important (shared contract assemblies):** In `Isolated` mode, plugin projects should reference shared contract assemblies with `<Private>false</Private><ExcludeAssets>runtime</ExcludeAssets>` so the contract DLL is not copied into the plugin output folder. When the DLL is absent, `AssemblyLoadContext.Load` returns `null` and falls back to `AssemblyLoadContext.Default` automatically with no extra configuration. If a plugin *does* bundle a copy of the contract DLL, calling `.ShareAssembly<IMyPlugin>()` prevents loading a duplicate copy and avoids `"No concrete types assignable to 'TContract' were discovered"` failures.
 
@@ -172,6 +165,7 @@ builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration, options =>
 | `IncludeDefaultHostServices` | `true` | Propagates default host infrastructure services (`IConfiguration`, logging, `IHostEnvironment`, and options). |
 | `ForwardHostService<TService>()` / `ForwardHostService(Type)` | — | Fluent helpers to forward closed or open generic host service types into each plugin container. Closed types with no matching host `ServiceDescriptor` fall back to resolving an instance directly from the host `IServiceProvider`. |
 | `UseHostServiceDescriptors(...)` | — | Fluent helper to supply explicit `ServiceDescriptor` instances to propagate into plugin containers for advanced scenarios. |
+| `ConfigureAssemblySharing(Action<PluginAssemblySharingOptions>)` | Global DI default (`Isolated`) | Composes per-contract assembly sharing settings on top of any global `ConfigurePluginAssemblySharing(...)` defaults (order-independent with `Use*`). |
 | `UseInMemoryLoading(Boolean)` | — | Configures `InMemoryPluginLoadContextFactory` for this contract (loads managed DLLs and optional PDBs from streams). |
 | `UseShadowCopying(Action<ShadowCopyOptions>?)` | — | Configures `ShadowCopyPluginLoadContextFactory` for this contract (copies plugin directories before loading). |
 | `UseLoadContextFactory(IPluginLoadContextFactory)` | DI default | Configures a caller-owned custom `IPluginLoadContextFactory` for this contract. |

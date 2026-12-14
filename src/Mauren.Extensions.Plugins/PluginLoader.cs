@@ -81,6 +81,18 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     /// handlers never observe overlapping notifications.
     /// </summary>
     private readonly SemaphoreSlim _gate = new(1, 1);
+    
+    /// <summary>
+    /// Per-plugin-ID gates serializing concurrent loads targeting the same plugin identifier
+    /// without blocking loads or unloads for unrelated plugins.
+    /// </summary>
+    ///
+    /// <remarks>
+    /// Lock order must always be per-ID gate before <see cref="_gate"/>.
+    /// Entries are never disposed because <see cref="SemaphoreSlim"/> holds no OS handle unless
+    /// <see cref="SemaphoreSlim.AvailableWaitHandle"/> is accessed.
+    /// </remarks>
+    private readonly ConcurrentDictionary<String, SemaphoreSlim> _loadGates = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Guards modifications of <see cref="_handlers"/>.
@@ -438,71 +450,95 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
+        String pluginId = GetPluginId(file, logicalId);
+        SemaphoreSlim loadGate = _loadGates.GetOrAdd(pluginId, static _ => new SemaphoreSlim(1, 1));
+
         try
         {
-            // Create a plugin context for the provided file (the slow part, so done outside the gate)
-            IPluginContext<TContract> context = CreatePluginContext(file, logicalId);
+            await loadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
 
             try
             {
-                await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Canceled or disposed before acquiring the gate; release what was just created
-                await ReleaseAsync(context).ConfigureAwait(false);
-                throw;
-            }
+                // Verify the PluginLoader has not been disposed
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-            try
-            {
-                if (Volatile.Read(ref _disposed) != 0)
+                // Create the PluginContext outside _gate so unrelated loads/unloads aren't blocked,
+                // while still serialized against concurrent loads for this same pluginId
+                IPluginContext<TContract> pluginContext = CreatePluginContext(file, logicalId);
+                Boolean published = false;
+
+                try
                 {
-                    await ReleaseAsync(context).ConfigureAwait(false);
-                    ObjectDisposedException.ThrowIf(true, this);
+                    await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    await ReleaseAsync(pluginContext).ConfigureAwait(false);
+                    throw;
                 }
 
-                // Add the plugin context to the registry, capturing any context it replaces
-                IPluginContext<TContract>? previous = null;
-                _registry.AddOrUpdate(context.Id, context, (_, existing) =>
+                try
                 {
-                    previous = existing;
-                    return context;
-                });
+                    // Verify the PluginLoader has not been disposed
+                    ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-                // If a plugin with the same id was already loaded (a reload), tear it down completely
-                // (unloading notification, provider disposal, load context unload) before announcing its replacement
-                if (previous is not null)
-                {
-                    if (_logger.IsEnabled(LogLevel.Information))
-                        _logger.Log(LogLevel.Information, "Replacing already loaded plugin '{id}'", context.Id);
-
-                    await TearDownAsync(previous, cancellationToken).ConfigureAwait(false);
-
-                    // Release the replaced context from the async state machine before notifying OnLoadedAsync handlers
-                    previous = null;
-                }
-
-                // Notify the lifecycle handlers
-                foreach (IPluginLifecycleHandler<TContract> handler in _handlers)
-                {
-                    try
+                    // Remove and completely tear down any previous PluginContext before publishing replacement
+                    if (_registry.TryRemove(pluginContext.Id, out IPluginContext<TContract>? previous))
                     {
-                        await handler.OnLoadedAsync(context, cancellationToken).ConfigureAwait(false);
-                    }
-                    catch (Exception exception)
-                    {
-                        if (_logger.IsEnabled(LogLevel.Error))
-                            _logger.Log(LogLevel.Error, exception, "A plugin lifecycle handler failed to handle the load of plugin '{id}'", context.Id);
-                    }
-                }
+                        if (_logger.IsEnabled(LogLevel.Information))
+                        {
+                            _logger.Log(LogLevel.Information, "Replacing already loaded plugin '{id}'",
+                                pluginContext.Id);
+                        }
 
-                // Return a task with the plugin context's identifier
-                return context.Id;
+                        await TearDownAsync(previous, cancellationToken).ConfigureAwait(false);
+
+                        // Clear from async state machine so the unloaded ALC is not rooted during OnLoadedAsync
+                        // ReSharper disable once RedundantAssignment
+                        previous = null;
+                    }
+
+                    // Publish the replacement only after the old context is torn down
+                    _registry[pluginContext.Id] = pluginContext;
+                    published = true;
+
+                    // Notify lifecycle handlers
+                    foreach (IPluginLifecycleHandler<TContract> handler in _handlers)
+                    {
+                        try
+                        {
+                            await handler.OnLoadedAsync(pluginContext, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (Exception exception)
+                        {
+                            if (_logger.IsEnabled(LogLevel.Error))
+                            {
+                                _logger.Log(LogLevel.Error, exception,
+                                    "A plugin lifecycle handler failed to handle the load of plugin '{id}'",
+                                    pluginContext.Id);
+                            }
+                        }
+                    }
+
+                    return pluginContext.Id;
+                }
+                catch
+                {
+                    if (!published)
+                    {
+                        await ReleaseAsync(pluginContext).ConfigureAwait(false);
+                    }
+
+                    throw;
+                }
+                finally
+                {
+                    ReleaseGateSafe();
+                }
             }
             finally
             {
-                ReleaseGateSafe();
+                loadGate.Release();
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -512,9 +548,11 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         catch (Exception exception)
         {
             if (_logger.IsEnabled(LogLevel.Debug))
-                _logger.Log(LogLevel.Debug, exception, "Failed to load plugin context from candidate file '{fileName}'", file.Name);
+            {
+                _logger.Log(LogLevel.Debug, exception, "Failed to load plugin context from candidate file '{fileName}'",
+                    file.Name);
+            }
 
-            // Throw
             throw;
         }
     }

@@ -28,8 +28,7 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
 
     /// <summary>
     /// Synchronizes access to <see cref="_plugins"/>, <see cref="_assemblyProviders"/>,
-    /// <see cref="_routableAssemblies"/>, <see cref="_scopeCaches"/>, <see cref="_trackedDisposables"/>,
-    /// and <see cref="_disposed"/>.
+    /// <see cref="_routableAssemblies"/>, <see cref="_scopeCaches"/>, and <see cref="_disposed"/>.
     /// </summary>
     private readonly Lock _lock = new();
 
@@ -53,12 +52,6 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     /// Active host-scoped <see cref="PluginComponentScopeCache"/> instances notified when plugins unload.
     /// </summary>
     private readonly HashSet<PluginComponentScopeCache> _scopeCaches = [];
-
-    /// <summary>
-    /// Additional host-lifetime disposables (such as dynamically mapped Razor component endpoint data sources)
-    /// cleaned up when this registry is disposed.
-    /// </summary>
-    private readonly List<IDisposable> _trackedDisposables = [];
 
     /// <summary>
     /// Indicates whether this registry has already been disposed.
@@ -263,34 +256,6 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     }
 
     /// <summary>
-    /// Tracks a host-lifetime <see cref="IDisposable"/> resource so it is disposed automatically
-    /// when this registry is disposed on host shutdown.
-    /// </summary>
-    ///
-    /// <param name="disposable">
-    /// The disposable resource to track.
-    /// </param>
-    internal void TrackDisposable(IDisposable disposable)
-    {
-        ArgumentNullException.ThrowIfNull(disposable);
-
-        Boolean alreadyDisposed;
-        lock (_lock)
-        {
-            alreadyDisposed = _disposed;
-            if (!alreadyDisposed)
-            {
-                _trackedDisposables.Add(disposable);
-            }
-        }
-
-        if (alreadyDisposed)
-        {
-            disposable.Dispose();
-        }
-    }
-
-    /// <summary>
     /// Registers a live <see cref="PluginComponentScopeCache"/> so cached scopes for unloading
     /// plugins can be evicted immediately.
     /// </summary>
@@ -390,8 +355,6 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     /// <inheritdoc />
     void IDisposable.Dispose()
     {
-        IDisposable[] trackedDisposables;
-
         lock (_lock)
         {
             if (_disposed)
@@ -400,8 +363,6 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
             }
 
             _disposed = true;
-            trackedDisposables = [.. _trackedDisposables];
-            _trackedDisposables.Clear();
             _plugins.Clear();
             _assemblyProviders.Clear();
             _routableAssemblies = [];
@@ -411,11 +372,6 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
         foreach (IDisposable subscription in _subscriptions)
         {
             subscription.Dispose();
-        }
-
-        foreach (IDisposable disposable in trackedDisposables)
-        {
-            disposable.Dispose();
         }
     }
 

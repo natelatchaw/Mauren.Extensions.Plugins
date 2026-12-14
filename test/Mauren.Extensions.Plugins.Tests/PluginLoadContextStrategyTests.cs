@@ -11,24 +11,6 @@ namespace Mauren.Extensions.Plugins.Tests;
 [TestClass]
 public sealed class PluginLoadContextStrategyTests
 {
-    private const String SimplePluginSource = """
-        using Mauren.Extensions.Plugins.Tests.Infrastructure;
-
-        public sealed class SimplePlugin : ITestPlugin
-        {
-            public string Name => "Simple";
-        }
-        """;
-
-    private const String SecondaryPluginSource = """
-        using Mauren.Extensions.Plugins.Tests.Infrastructure;
-
-        public sealed class SecondaryPlugin : ISecondaryTestPlugin
-        {
-            public string Tag => "Secondary";
-        }
-        """;
-
     private const String SiblingLibrarySource = """
         public static class SiblingHelper
         {
@@ -98,7 +80,7 @@ public sealed class PluginLoadContextStrategyTests
     public async Task InMemoryLoading_VirtualNonPhysicalFileInfo_LoadsFromStream()
     {
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource, assemblyName: "VirtualStreamPlugin");
+        CompiledPlugin compiled = workspace.CompilePlugin(TestPluginSources.SimplePlugin, assemblyName: "VirtualStreamPlugin");
         Byte[] dllBytes = await File.ReadAllBytesAsync(compiled.DllPath);
 
         IConfiguration configuration = new ConfigurationBuilder().Build();
@@ -204,7 +186,7 @@ public sealed class PluginLoadContextStrategyTests
     public async Task ShadowCopyLoading_BaseDirectoryInsidePluginFolder_DoesNotRecurseInfinitely()
     {
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin entry = workspace.CompilePlugin(SimplePluginSource, subdirectory: "NestedShadowPlugin", assemblyName: "NestedShadow");
+        CompiledPlugin entry = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "NestedShadowPlugin", assemblyName: "NestedShadow");
         String pluginDirectory = Path.GetDirectoryName(entry.DllPath)!;
         String nestedShadowRoot = Path.Combine(pluginDirectory, ".shadow");
 
@@ -233,8 +215,8 @@ public sealed class PluginLoadContextStrategyTests
 
         try
         {
-            CompiledPlugin primary = workspace.CompilePlugin(SimplePluginSource, subdirectory: "Primary", assemblyName: "GlobalShadowPrimary");
-            CompiledPlugin secondary = workspace.CompilePlugin(SecondaryPluginSource, subdirectory: "Secondary", assemblyName: "PerContractInMemSecondary");
+            CompiledPlugin primary = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "Primary", assemblyName: "GlobalShadowPrimary");
+            CompiledPlugin secondary = workspace.CompilePlugin(TestPluginSources.SecondaryPlugin, subdirectory: "Secondary", assemblyName: "PerContractInMemSecondary");
 
             IConfiguration configuration = new ConfigurationBuilder().Build();
             ServiceCollection services = new();
@@ -277,8 +259,8 @@ public sealed class PluginLoadContextStrategyTests
     public async Task CustomLoadContextFactory_GlobalAndPerContractOwnership_RespectedOnLoadAndDispose()
     {
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin primary = workspace.CompilePlugin(SimplePluginSource, subdirectory: "CustomGlobal", assemblyName: "CustomGlobalPlugin");
-        CompiledPlugin secondary = workspace.CompilePlugin(SecondaryPluginSource, subdirectory: "CustomPerContract", assemblyName: "CustomPerContractPlugin");
+        CompiledPlugin primary = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "CustomGlobal", assemblyName: "CustomGlobalPlugin");
+        CompiledPlugin secondary = workspace.CompilePlugin(TestPluginSources.SecondaryPlugin, subdirectory: "CustomPerContract", assemblyName: "CustomPerContractPlugin");
 
         TrackingLoadContextFactory callerOwnedFactory = new();
 
@@ -314,7 +296,7 @@ public sealed class PluginLoadContextStrategyTests
     public async Task CollectibleAssemblyLoadContext_InMemoryPlugin_IsGarbageCollectedAfterUnload()
     {
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource, assemblyName: "CollectibleInMemoryPlugin");
+        CompiledPlugin compiled = workspace.CompilePlugin(TestPluginSources.SimplePlugin, assemblyName: "CollectibleInMemoryPlugin");
 
         IConfiguration configuration = new ConfigurationBuilder().Build();
         ServiceCollection services = new();
@@ -423,7 +405,7 @@ public sealed class PluginLoadContextStrategyTests
             subdirectory: "PluginShared",
             assemblyName: depName);
         CompiledPlugin plugin = workspace.CompilePlugin(
-            SimplePluginSource,
+            TestPluginSources.SimplePlugin,
             subdirectory: "PluginShared",
             assemblyName: "SharedContractPlugin",
             extraReferencePaths: [pluginCopy.DllPath]);
@@ -444,6 +426,45 @@ public sealed class PluginLoadContextStrategyTests
         {
             alc.Unload();
         }
+    }
+
+    [TestMethod]
+    public void UseShadowCopying_WhenOverriddenByUseInMemoryLoading_NeverInvokesConfigureOrConstructsFactory()
+    {
+        Boolean shadowConfigureCalled = false;
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>(configuration, options =>
+        {
+            options.UseShadowCopying(_ => shadowConfigureCalled = true);
+            options.UseInMemoryLoading(loadSymbols: false);
+        });
+
+        using ServiceProvider provider = services.BuildServiceProvider();
+        _ = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        Assert.IsFalse(shadowConfigureCalled,
+            "Overridden UseShadowCopying must not invoke its configure callback or construct a factory.");
+    }
+
+    [TestMethod]
+    public void UseShadowCopying_WhenLoaderNeverResolved_NeverInvokesConfigureOrConstructsFactory()
+    {
+        Boolean shadowConfigureCalled = false;
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>(configuration, options =>
+        {
+            options.UseShadowCopying(_ => shadowConfigureCalled = true);
+        });
+
+        using (ServiceProvider provider = services.BuildServiceProvider())
+        {
+            // Intentionally do not resolve IPluginLoader<ITestPlugin>
+        }
+
+        Assert.IsFalse(shadowConfigureCalled,
+            "Unused AddPluginLoader registration must not construct a disposable factory.");
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -468,17 +489,6 @@ public sealed class PluginLoadContextStrategyTests
 
         await loader.UnloadAsync(id);
         return weakRef;
-    }
-
-    private sealed class InMemoryFileInfo(String name, Byte[] bytes) : IFileInfo
-    {
-        public Boolean Exists => true;
-        public Int64 Length => bytes.Length;
-        public String? PhysicalPath => null;
-        public String Name => name;
-        public DateTimeOffset LastModified => DateTimeOffset.UtcNow;
-        public Boolean IsDirectory => false;
-        public Stream CreateReadStream() => new MemoryStream(bytes, writable: false);
     }
 
     private sealed class TrackingLoadContextFactory : IPluginLoadContextFactory, IDisposable

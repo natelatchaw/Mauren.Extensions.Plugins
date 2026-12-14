@@ -34,11 +34,39 @@ When the human references any item ID (for example, *"Let's work through `BUG-01
 
 Work in this order to avoid reworking code twice (especially before Step 3 Dynamic Static Assets):
 
-1. [x] **Day 1 — Core Correctness & DI Safety:** `BUG-01`, `BUG-02`, `BUG-04`, `TEST-02` (core subset)
-2. [ ] **Day 2 — Assembly Isolation, Hosting & Unload Concurrency:** `BUG-03`, `BUG-06`, `CONC-01`, `CONC-02`, `CONC-03`, `CONC-04`
-3. [ ] **Day 3 — Blazor / Endpoints Scoping, Performance & Structure:** `BUG-05`, `BUG-07`, `PERF-01`, `PERF-02`, `PERF-03`, `ARCH-01`, `ARCH-02`, `ARCH-03`
-4. [ ] **Day 4 — Contract Evolution & Step 3 Prep:** `ARCH-04` (decision), `ARCH-05`, `ARCH-06`, `TEST-01`
-5. [ ] **Day 5 — Feature Delivery & Hardening:** `FEAT-01` (Step 3: Dynamic Static Assets & Scoped CSS), `BUG-08`, `BUG-09`, `DEVX-01`, `DEVX-02`, `TEST-03`
+1. [x] **Day 1 — Core Correctness & DI Safety:**
+   - [x] `BUG-01`
+   - [x] `BUG-02`
+   - [x] `BUG-04`
+   - [x] `TEST-02` (core subset)
+2. [x] **Day 2 — Assembly Isolation, Hosting & Unload Concurrency:**
+   - [x] `BUG-03`
+   - [x] `BUG-06`
+   - [x] `CONC-01`
+   - [x] `CONC-02`
+   - [x] `CONC-03`
+   - [x] `CONC-04`
+3. [ ] **Day 3 — Blazor / Endpoints Scoping, Performance & Structure:**
+   - [ ] `BUG-05`
+   - [ ] `BUG-07`
+   - [ ] `PERF-01`
+   - [ ] `PERF-02`
+   - [ ] `PERF-03`
+   - [ ] `ARCH-01`
+   - [ ] `ARCH-02`
+   - [ ] `ARCH-03`
+4. [ ] **Day 4 — Contract Evolution & Step 3 Prep:**
+   - [ ] `ARCH-04` (decision)
+   - [ ] `ARCH-05`
+   - [x] `ARCH-06`
+   - [ ] `TEST-01`
+5. [ ] **Day 5 — Feature Delivery & Hardening:**
+   - [ ] `FEAT-01` (Step 3: Dynamic Static Assets & Scoped CSS)
+   - [ ] `BUG-08`
+   - [ ] `BUG-09`
+   - [ ] `DEVX-01`
+   - [ ] `DEVX-02`
+   - [ ] `TEST-03`
 
 ---
 
@@ -56,15 +84,15 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 | `BUG-08` | **P2** | [ ] | `Plugins` | `ShadowCopyPluginLoadContextFactory` missing disposed guard, symlink cycle guard, and crash-orphan cleanup |
 | `BUG-09` | **P2** | [ ] | CI / Packaging | GitHub Actions passes `RepositoryUrl` on `pack --no-build` (breaking SourceLink) + missing license metadata |
 | `CONC-01` | **P1** | [x] | `Endpoints` | `PluginEndpointDataSource` missing `_disposed` guard + in-flight HTTP request race during plugin unload |
-| `CONC-02` | **P1** | [ ] | `Endpoints` | Calling `MapPluginEndpoints<TContract>()` twice attaches duplicate singleton data source & leaks conventions |
-| `CONC-03` | **P2** | [ ] | `Plugins` | Reload exposes new context in `_registry` before old teardown completes; concurrent same-file loads duplicate work |
-| `CONC-04` | **P2** | [ ] | `Plugins` | `PluginLoaderOptions` eagerly instantiates disposable `IPluginLoadContextFactory` (leaks if overridden/unused) |
+| `CONC-02` | **P1** | [x] | `Endpoints` | Calling `MapPluginEndpoints<TContract>()` twice attaches duplicate singleton data source & leaks conventions |
+| `CONC-03` | **P2** | [x] | `Plugins` | Reload exposes new context in `_registry` before old teardown completes; concurrent same-file loads duplicate work |
+| `CONC-04` | **P2** | [x] | `Plugins` | `PluginLoaderOptions` eagerly instantiates disposable `IPluginLoadContextFactory` (leaks if overridden/unused) |
 | `ARCH-01` | **P1** | [ ] | All Packages | Unify naming (`AddHostedServiceManager` -> `AddPluginHostedServices`), `Add*`/`Map*` parity, and duplicate-call semantics |
 | `ARCH-02` | **P1** | [ ] | `Endpoints` | Reorganize flat folder layout, decompose `PluginComponentRegistry` (SRP), and deduplicate convention builders |
 | `ARCH-03` | **P1** | [ ] | `Plugins` / `Endpoints` | Reconcile public-only (`GetLoadableExportedTypes`) vs public+internal (`GetLoadableTypes`) discovery asymmetry |
 | `ARCH-04` | **P2** | [ ] | Solution Structure | Decide package boundary for Blazor/Razor components & static assets (`Endpoints` vs `AspNetCore` / split package) |
 | `ARCH-05` | **P2** | [ ] | `Abstractions` / `Hosting` | Enrich `IPluginContext<TContract>` (entry assembly, source path/file), `IPluginLoader`, and `IHostedLifecycleService` |
-| `ARCH-06` | **P2** | [ ] | `Plugins` / `Endpoints` | Fix public XML docs referencing `internal` types (`PluginEndpointDataSource`, `StartupEndpointRegistrationStrategy`, etc.) |
+| `ARCH-06` | **P2** | [x] | `Plugins` / `Endpoints` | Fix public XML docs referencing `internal` types (`PluginEndpointDataSource`, `StartupEndpointRegistrationStrategy`, etc.) |
 | `PERF-01` | **P1** | [ ] | `Endpoints` | Replace reflection `PropertyInfo.SetValue` in `PluginComponentPropertyActivator` with compiled expression trees/delegates |
 | `PERF-02` | **P2** | [ ] | `Hosting` / `Endpoints` | Eliminate O(N²) `_pluginLoader.Plugins.Contains(...)` array snapshots and hoist `HashSet<Assembly>` outside `.Where()` |
 | `PERF-03` | **P2** | [ ] | `Endpoints` | Batch `PluginEndpointDataSource.RemapLoadedPlugins()` into one lock acquisition and one change-token swap |
@@ -207,6 +235,8 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 - **Acceptance Criteria:**
   - Shared contracts resolve to `AssemblyLoadContext.Default` reliably even before the host has JIT-touched them.
   - A plugin shipping a different version of a third-party library than the host can run isolated without `MissingMethodException` / version collision (when configured for isolation).
+- **Decisions Recorded:**
+  - Decoupled `PluginAssemblySharingOptions` from individual `Use*` calls via global `services.ConfigurePluginAssemblySharing(...)` (DI `IOptions<PluginAssemblySharingOptions>`) plus order-independent per-contract `PluginLoaderOptions.ConfigureAssemblySharing(...)`. Built-in factories keep optional `PluginAssemblySharingOptions?` constructor parameters for direct non-DI construction; `PluginLoadContextBase` remains `internal` for now.
 
 ---
 
@@ -279,7 +309,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ---
 
-### [ ] `CONC-02` (`P1`) — Duplicate `MapPluginEndpoints<TContract>()` Registration & Shared Convention Mutation
+### [x] `CONC-02` (`P1`) — Duplicate `MapPluginEndpoints<TContract>()` Registration & Shared Convention Mutation
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Endpoints/PluginEndpointRouteBuilderExtensions.cs` (lines 31–41)
   - `src/Mauren.Extensions.Plugins.Endpoints/PluginEndpointServiceCollectionExtensions.cs` (lines 47–63)
@@ -298,7 +328,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ---
 
-### [ ] `CONC-03` (`P2`) — Reload Registry Ordering & Concurrent Same-File Load Deduplication
+### [x] `CONC-03` (`P2`) — Reload Registry Ordering & Concurrent Same-File Load Deduplication
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins/PluginLoader.cs` (`LoadAsync`, lines 215–285)
 - **Problem / Current Behavior:**
@@ -312,7 +342,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ---
 
-### [ ] `CONC-04` (`P2`) — Eager Factory Construction Leak in `PluginLoaderOptions`
+### [x] `CONC-04` (`P2`) — Eager Factory Construction Leak in `PluginLoaderOptions`
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins/PluginLoaderOptions.cs` (lines 42–48, 121–171)
   - `src/Mauren.Extensions.Plugins/PluginServiceCollectionExtensions.cs` (lines 107–110)
@@ -437,7 +467,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ---
 
-### [ ] `ARCH-06` (`P2`) — Public XML Docs Referencing `internal` Types
+### [x] `ARCH-06` (`P2`) — Public XML Docs Referencing `internal` Types
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Endpoints/PluginEndpointOptions.cs` (lines 6, 12 — references `PluginEndpointDataSource{TContract}`, `StartupEndpointRegistrationStrategy`)
   - `src/Mauren.Extensions.Plugins.Endpoints/PluginEndpointServiceCollectionExtensions.cs` (line 18 — references `PluginEndpointDataSource{TContract}`)

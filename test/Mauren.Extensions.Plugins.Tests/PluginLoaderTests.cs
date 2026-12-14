@@ -11,24 +11,6 @@ namespace Mauren.Extensions.Plugins.Tests;
 [TestClass]
 public sealed class PluginLoaderTests
 {
-    private const String SimplePluginSource = """
-        using Mauren.Extensions.Plugins.Tests.Infrastructure;
-
-        public sealed class SimplePlugin : ITestPlugin
-        {
-            public string Name => "Simple";
-        }
-        """;
-
-    private const String SecondaryPluginSource = """
-        using Mauren.Extensions.Plugins.Tests.Infrastructure;
-
-        public sealed class SecondaryPlugin : ISecondaryTestPlugin
-        {
-            public string Tag => "Secondary";
-        }
-        """;
-
     private const String NoContractPluginSource = """
         public sealed class NotAPlugin
         {
@@ -86,7 +68,7 @@ public sealed class PluginLoaderTests
     public async Task LoadAsync_ValidPlugin_DiscoversTypeAndReturnsNormalizedFullPathId()
     {
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource);
+        CompiledPlugin compiled = workspace.CompilePlugin(TestPluginSources.SimplePlugin);
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
         using ServiceProvider provider = CreateHostProvider();
 
@@ -168,8 +150,8 @@ public sealed class PluginLoaderTests
     public async Task ScanAsync_RootDirectory_LoadsAllSubdirectoriesAndSkipsInvalidDlls()
     {
         using TestPluginWorkspace workspace = new();
-        workspace.CompilePlugin(SimplePluginSource, subdirectory: "PluginA", assemblyName: "PluginA");
-        workspace.CompilePlugin(SimplePluginSource, subdirectory: "PluginB", assemblyName: "PluginB");
+        workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "PluginA", assemblyName: "PluginA");
+        workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "PluginB", assemblyName: "PluginB");
         workspace.CompilePlugin(NoContractPluginSource, subdirectory: "NotAPlugin", assemblyName: "NotAPlugin");
         workspace.WriteInvalidDll("Broken", "Corrupt.dll");
 
@@ -200,14 +182,14 @@ public sealed class PluginLoaderTests
         using TestPluginWorkspace workspace = new();
         // Entry-point assembly has matching .deps.json
         CompiledPlugin entryPoint = workspace.CompilePlugin(
-            SimplePluginSource,
+            TestPluginSources.SimplePlugin,
             subdirectory: "PublishedPlugin",
             assemblyName: "EntryPointPlugin",
             writeDepsJson: true);
 
         // Another DLL in the same folder WITHOUT a .deps.json should NOT be probed as a plugin
         workspace.CompilePlugin(
-            SimplePluginSource,
+            TestPluginSources.SimplePlugin,
             subdirectory: "PublishedPlugin",
             assemblyName: "SidecarDependency",
             writeDepsJson: false);
@@ -264,7 +246,7 @@ public sealed class PluginLoaderTests
     {
         ConcurrentQueue<String> log = new();
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource, assemblyName: "OrderPlugin");
+        CompiledPlugin compiled = workspace.CompilePlugin(TestPluginSources.SimplePlugin, assemblyName: "OrderPlugin");
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
         using ServiceProvider provider = CreateHostProvider();
 
@@ -294,8 +276,8 @@ public sealed class PluginLoaderTests
     {
         ConcurrentQueue<String> log = new();
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin first = workspace.CompilePlugin(SimplePluginSource, subdirectory: "First", assemblyName: "First");
-        CompiledPlugin second = workspace.CompilePlugin(SimplePluginSource, subdirectory: "Second", assemblyName: "Second");
+        CompiledPlugin first = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "First", assemblyName: "First");
+        CompiledPlugin second = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "Second", assemblyName: "Second");
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
         using ServiceProvider provider = CreateHostProvider();
 
@@ -321,7 +303,7 @@ public sealed class PluginLoaderTests
     {
         ConcurrentQueue<String> log = new();
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource, assemblyName: "FaultTest");
+        CompiledPlugin compiled = workspace.CompilePlugin(TestPluginSources.SimplePlugin, assemblyName: "FaultTest");
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
         using ServiceProvider provider = CreateHostProvider();
 
@@ -358,7 +340,7 @@ public sealed class PluginLoaderTests
         List<IPluginContext<ITestPlugin>> seenUnloading = [];
 
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource, assemblyName: "ReloadPlugin");
+        CompiledPlugin compiled = workspace.CompilePlugin(TestPluginSources.SimplePlugin, assemblyName: "ReloadPlugin");
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
         using ServiceProvider provider = CreateHostProvider();
 
@@ -405,9 +387,9 @@ public sealed class PluginLoaderTests
         Int32 maxObservedConcurrency = 0;
 
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin pluginA = workspace.CompilePlugin(SimplePluginSource, subdirectory: "A", assemblyName: "ConcurrentA");
-        CompiledPlugin pluginB = workspace.CompilePlugin(SimplePluginSource, subdirectory: "B", assemblyName: "ConcurrentB");
-        CompiledPlugin pluginC = workspace.CompilePlugin(SimplePluginSource, subdirectory: "C", assemblyName: "ConcurrentC");
+        CompiledPlugin pluginA = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "A", assemblyName: "ConcurrentA");
+        CompiledPlugin pluginB = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "B", assemblyName: "ConcurrentB");
+        CompiledPlugin pluginC = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "C", assemblyName: "ConcurrentC");
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
         using ServiceProvider provider = CreateHostProvider();
 
@@ -435,8 +417,8 @@ public sealed class PluginLoaderTests
     public async Task AddPluginLoader_MultipleContractsAndDuplicateRegistrations_ExposedViaNonGenericEnumerable()
     {
         using TestPluginWorkspace workspace = new();
-        workspace.CompilePlugin(SimplePluginSource, subdirectory: "Primary", assemblyName: "Primary");
-        workspace.CompilePlugin(SecondaryPluginSource, subdirectory: "Secondary", assemblyName: "Secondary");
+        workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "Primary", assemblyName: "Primary");
+        workspace.CompilePlugin(TestPluginSources.SecondaryPlugin, subdirectory: "Secondary", assemblyName: "Secondary");
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
         IConfiguration configuration = new ConfigurationBuilder().Build();
@@ -468,7 +450,7 @@ public sealed class PluginLoaderTests
         TrackingTypeDiscoverer customDiscoverer = new();
 
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin compiled = workspace.CompilePlugin(SimplePluginSource);
+        CompiledPlugin compiled = workspace.CompilePlugin(TestPluginSources.SimplePlugin);
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
         using ServiceProvider provider = CreateHostProvider(services =>
@@ -590,7 +572,7 @@ public sealed class PluginLoaderTests
     public async Task ScanAsync_WhenCanceledDuringLoad_PropagatesOperationCanceledException()
     {
         using TestPluginWorkspace workspace = new();
-        workspace.CompilePlugin(SimplePluginSource, subdirectory: "CancelPlugin", assemblyName: "CancelPlugin");
+        workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "CancelPlugin", assemblyName: "CancelPlugin");
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
 
         using CancellationTokenSource cts = new();
@@ -609,8 +591,8 @@ public sealed class PluginLoaderTests
     public async Task ScanAsync_VirtualFileProviderWithSameFileNameInDifferentSubpaths_AssignsDistinctIds()
     {
         using TestPluginWorkspace workspace = new();
-        CompiledPlugin first = workspace.CompilePlugin(SimplePluginSource, subdirectory: "PluginA", assemblyName: "SameName");
-        CompiledPlugin second = workspace.CompilePlugin(SimplePluginSource, subdirectory: "PluginB", assemblyName: "SameName");
+        CompiledPlugin first = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "PluginA", assemblyName: "SameName");
+        CompiledPlugin second = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "PluginB", assemblyName: "SameName");
 
         Byte[] firstBytes = File.ReadAllBytes(first.DllPath);
         Byte[] secondBytes = File.ReadAllBytes(second.DllPath);
@@ -634,6 +616,133 @@ public sealed class PluginLoaderTests
         CollectionAssert.AreEqual(new[] { "PluginA/SameName.dll", "PluginB/SameName.dll" }, ids);
     }
 
+    [TestMethod]
+    public async Task LoadAsync_Reload_TearsDownPreviousBeforePublishingReplacement()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(TestPluginSources.SimplePlugin, assemblyName: "ReloadOrderPlugin");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        IFileInfo fileInfo = fileProvider.GetFileInfo(compiled.RelativePath);
+
+        using ServiceProvider provider = CreateHostProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        Int32? countDuringUnload = null;
+        Int32? countDuringReplacementLoad = null;
+        IPluginContext<ITestPlugin>? initialContext = null;
+        IPluginContext<ITestPlugin>? replacementContext = null;
+        Boolean isReload = false;
+
+        using IDisposable sub = loader.Subscribe(new ObservingLifecycleHandler(
+            onLoaded: plugin =>
+            {
+                if (!isReload)
+                {
+                    initialContext = plugin;
+                }
+                else
+                {
+                    countDuringReplacementLoad = loader.Plugins.Count;
+                    replacementContext = plugin;
+                }
+            },
+            onUnloading: _ =>
+            {
+                countDuringUnload = loader.Plugins.Count;
+            }));
+
+        await loader.LoadAsync(fileInfo);
+        Assert.IsNotNull(initialContext);
+
+        isReload = true;
+        await loader.LoadAsync(fileInfo);
+
+        Assert.AreEqual(0, countDuringUnload, "Replacement must not be visible in loader.Plugins during OnUnloadingAsync.");
+        Assert.AreEqual(1, countDuringReplacementLoad, "Replacement must be visible in loader.Plugins during OnLoadedAsync.");
+        Assert.IsNotNull(replacementContext);
+        Assert.AreNotSame(initialContext, replacementContext);
+        Assert.AreEqual(1, loader.Plugins.Count);
+    }
+
+    [TestMethod]
+    public async Task LoadAsync_ConcurrentSameFile_SerializesCreatePluginContextPerId()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(TestPluginSources.SimplePlugin, assemblyName: "ConcurrentSameFile");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        IFileInfo fileInfo = fileProvider.GetFileInfo(compiled.RelativePath);
+
+        ConcurrencyTrackingTypeDiscoverer discoverer = new();
+        using ServiceProvider provider = CreateHostProvider(services =>
+        {
+            services.AddSingleton<IPluginTypeDiscoverer<ITestPlugin>>(discoverer);
+        });
+
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        Task<String> first = loader.LoadAsync(fileInfo);
+        Task<String> second = loader.LoadAsync(fileInfo);
+        String[] ids = await Task.WhenAll(first, second);
+
+        Assert.AreEqual(ids[0], ids[1]);
+        Assert.AreEqual(2, discoverer.TotalCalls);
+        Assert.AreEqual(1, discoverer.MaxConcurrency, "Concurrent loads for the same plugin ID must be serialized.");
+        Assert.AreEqual(1, loader.Plugins.Count);
+    }
+
+    private sealed class ObservingLifecycleHandler(
+        Action<IPluginContext<ITestPlugin>> onLoaded,
+        Action<IPluginContext<ITestPlugin>> onUnloading) : IPluginLifecycleHandler<ITestPlugin>
+    {
+        public ValueTask OnLoadedAsync(IPluginContext<ITestPlugin> plugin, CancellationToken cancellationToken)
+        {
+            onLoaded(plugin);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask OnUnloadingAsync(IPluginContext<ITestPlugin> plugin, CancellationToken cancellationToken)
+        {
+            onUnloading(plugin);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class ConcurrencyTrackingTypeDiscoverer : IPluginTypeDiscoverer<ITestPlugin>
+    {
+        private Int32 _active;
+        private Int32 _maxConcurrency;
+        private Int32 _totalCalls;
+
+        public Int32 MaxConcurrency => Volatile.Read(ref _maxConcurrency);
+        public Int32 TotalCalls => Volatile.Read(ref _totalCalls);
+
+        public IReadOnlyCollection<Type> Discover(AssemblyLoadContext assemblyLoadContext)
+        {
+            Interlocked.Increment(ref _totalCalls);
+            Int32 current = Interlocked.Increment(ref _active);
+            try
+            {
+                Int32 snapshot;
+                while (current > (snapshot = Volatile.Read(ref _maxConcurrency)))
+                {
+                    if (Interlocked.CompareExchange(ref _maxConcurrency, current, snapshot) == snapshot)
+                        break;
+                }
+
+                Thread.Sleep(50);
+
+                return assemblyLoadContext.Assemblies
+                    .SelectMany(a => a.GetExportedTypes())
+                    .Where(t => typeof(ITestPlugin).IsAssignableFrom(t) && t is { IsClass: true, IsAbstract: false })
+                    .ToList();
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _active);
+            }
+        }
+    }
+
     private sealed class CancelingTypeDiscoverer(CancellationTokenSource cts) : IPluginTypeDiscoverer<ITestPlugin>
     {
         public IReadOnlyCollection<Type> Discover(AssemblyLoadContext assemblyLoadContext)
@@ -655,7 +764,7 @@ public sealed class PluginLoaderTests
 
             if (directories.TryGetValue(subpath, out (String Name, Byte[] Bytes)[]? files))
             {
-                IFileInfo[] items = files.Select(f => (IFileInfo)new VirtualFileInfo(f.Name, f.Bytes)).ToArray();
+                IFileInfo[] items = files.Select(f => (IFileInfo)new InMemoryFileInfo(f.Name, f.Bytes)).ToArray();
                 return new VirtualDirectoryContents(items);
             }
 
@@ -682,17 +791,6 @@ public sealed class PluginLoaderTests
         public DateTimeOffset LastModified => DateTimeOffset.UtcNow;
         public Boolean IsDirectory => true;
         public Stream CreateReadStream() => throw new InvalidOperationException();
-    }
-
-    private sealed class VirtualFileInfo(String name, Byte[] bytes) : IFileInfo
-    {
-        public Boolean Exists => true;
-        public Int64 Length => bytes.Length;
-        public String? PhysicalPath => null;
-        public String Name => name;
-        public DateTimeOffset LastModified => DateTimeOffset.UtcNow;
-        public Boolean IsDirectory => false;
-        public Stream CreateReadStream() => new MemoryStream(bytes, writable: false);
     }
 
     private sealed class NonPhysicalFileInfo(String name) : IFileInfo

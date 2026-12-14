@@ -1,7 +1,12 @@
 ﻿using System;
+using System.Collections.Generic;
+using Mauren.Extensions.Plugins;
 using Mauren.Extensions.Plugins.Endpoints;
+using Mauren.Extensions.Plugins.Endpoints.Internal;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 // ReSharper disable once CheckNamespace - IEndpointConventionBuilder extensions
 namespace Microsoft.AspNetCore.Builder;
@@ -12,8 +17,9 @@ namespace Microsoft.AspNetCore.Builder;
 public static class PluginEndpointRouteBuilderExtensions
 {
     /// <summary>
-    /// Adds the <see cref="PluginEndpointDataSource{TContract}"/> to <paramref name="endpoints"/>
-    /// so endpoints exposed by loaded <typeparamref name="TContract"/> plugins participate in routing.
+    /// Attaches a dedicated dynamic plugin endpoint data source for <typeparamref name="TContract"/>
+    /// plugins to <paramref name="endpoints"/> so their mapped endpoints participate in routing
+    /// with isolated conventions.
     /// </summary>
     ///
     /// <typeparam name="TContract">
@@ -26,15 +32,59 @@ public static class PluginEndpointRouteBuilderExtensions
     ///
     /// <returns>
     /// A <see cref="PluginEndpointConventionBuilder"/> that can be used to further customize
-    /// the plugin endpoints.
+    /// the plugin endpoints added by this call.
     /// </returns>
+    ///
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <c>IServiceCollection.AddPluginEndpoints&lt;TContract&gt;()</c> has not been called
+    /// during service registration.
+    /// </exception>
     public static PluginEndpointConventionBuilder MapPluginEndpoints<TContract>(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         
-        PluginEndpointDataSource<TContract> dataSource = endpoints.ServiceProvider
-            .GetRequiredService<PluginEndpointDataSource<TContract>>();
+        IServiceProvider serviceProvider = endpoints.ServiceProvider;
+        // Validate that the PluginEndpointsMarker has been registered with DI
+        if (serviceProvider.GetService<PluginEndpointsMarker<TContract>>() is null)
+        {
+            throw new InvalidOperationException(
+                $"Unable to find the required services for plugin endpoints of contract '{typeof(TContract).Name}'. " +
+                $"Please add all the required services by calling 'IServiceCollection.AddPluginEndpoints<{typeof(TContract).Name}>()' " +
+                "in the application startup code.");
+        }
+        // Get the singleton PluginEndpointLifetimeTracker
+        PluginEndpointLifetimeTracker lifetimeTracker =
+            serviceProvider.GetRequiredService<PluginEndpointLifetimeTracker>();
+        
+        // Get the ILogger service for the PluginEndpointDataSource
+        ILogger<PluginEndpointDataSource<TContract>> logger = 
+            serviceProvider.GetRequiredService<ILogger<PluginEndpointDataSource<TContract>>>();
+        // Get the IPluginLoader service
+        IPluginLoader<TContract> pluginLoader =
+            serviceProvider.GetRequiredService<IPluginLoader<TContract>>();
+        // Get the IOptionsMonitor service for PluginEndpointOptions
+        IOptionsMonitor<PluginEndpointOptions> optionsMonitor =
+            serviceProvider.GetRequiredService<IOptionsMonitor<PluginEndpointOptions>>();
+        
+        // Get the named PluginEndpointOptions instance from the IOptionsMonitor service
+        PluginEndpointOptions options = optionsMonitor.Get(PluginEndpointDataSource<TContract>.OptionsName);
+        // Get the IEndpointRegistrationStrategy from PluginEndpointOptions
+        IEndpointRegistrationStrategy endpointRegistrationStrategy =
+            options.EndpointRegistrationStrategy ?? new StartupEndpointRegistrationStrategy();
 
+        // Initialize a list of IPluginEndpointMapper implementations
+        List<IPluginEndpointMapper> pluginEndpointMappers =
+        [
+            new TypeEndpointRegistrationMapper(endpointRegistrationStrategy),
+        ];
+
+        // Initialize a PluginEndpointDataSource
+        PluginEndpointDataSource<TContract> dataSource = new(logger, pluginLoader, serviceProvider,
+            pluginEndpointMappers, optionsMonitor);
+        
+        // Track the lifetime of the PluginEndpointDataSource as IDisposable
+        lifetimeTracker.Track(dataSource);
+        // Add the initialized PluginEndpointDataSource to the endpoint's list of DataSources
         endpoints.DataSources.Add(dataSource);
 
         return new PluginEndpointConventionBuilder(dataSource.AddConvention, dataSource.AddFinallyConvention);
