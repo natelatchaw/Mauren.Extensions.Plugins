@@ -5,7 +5,7 @@ variables:
   PACKAGES_DIR: "packages"
   NUGET_PACKAGES: "${CI_PROJECT_DIR}/.nuget/packages"
   SOLUTION: "Mauren.Extensions.Plugins.slnx"
-  TEST_PROJECT: "test/Mauren.Extensions.Plugins.Test/Mauren.Extensions.Plugins.Test.csproj"
+  TEST_PROJECT: "test/Mauren.Extensions.Plugins.Tests/Mauren.Extensions.Plugins.Tests.csproj"
 
 workflow:
   rules:
