@@ -2,7 +2,7 @@
 
 > **Repository Baseline (as of audit)**
 > - **Branch:** `feat/razor-config-and-clean-unloading`
-> - **Version:** `0.3.0` | **TFM:** `net11.0` | **Build:** Clean (0 warnings) | **Tests:** 66 / 66 passing
+> - **Version:** `0.3.0` | **TFM:** `net11.0` | **Build:** Clean (0 warnings) | **Tests:** 96 / 96 passing
 > - **Packages:** `Mauren.Extensions.Plugins.Abstractions`, `Mauren.Extensions.Plugins`, `Mauren.Extensions.Plugins.Hosting`, `Mauren.Extensions.Plugins.Endpoints`
 
 ---
@@ -63,7 +63,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 5. [ ] **Day 5 — Feature Delivery & Hardening:**
    - [ ] `FEAT-01` (Step 3: Dynamic Static Assets & Scoped CSS)
    - [ ] `BUG-08`
-   - [ ] `BUG-09`
+   - [x] `BUG-09`
    - [ ] `DEVX-01`
    - [ ] `DEVX-02`
    - [ ] `TEST-03`
@@ -82,7 +82,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 | `BUG-06` | **P1** | [x] | `Plugins` | `PluginLoadContextBase` unconditionally shares any host-loaded assembly and misses lazily loaded contracts |
 | `BUG-07` | **P1** | [ ] | `Endpoints` | `PluginComponentPropertyActivator` registration-order fragility and Blazor default parity gaps |
 | `BUG-08` | **P2** | [ ] | `Plugins` | `ShadowCopyPluginLoadContextFactory` missing disposed guard, symlink cycle guard, and crash-orphan cleanup |
-| `BUG-09` | **P2** | [ ] | CI / Packaging | GitHub Actions passes `RepositoryUrl` on `pack --no-build` (breaking SourceLink) + missing license metadata |
+| `BUG-09` | **P2** | [x] | CI / Packaging | GitHub Actions passes `RepositoryUrl` on `pack --no-build` (breaking SourceLink) + missing license metadata |
 | `CONC-01` | **P1** | [x] | `Endpoints` | `PluginEndpointDataSource` missing `_disposed` guard + in-flight HTTP request race during plugin unload |
 | `CONC-02` | **P1** | [x] | `Endpoints` | Calling `MapPluginEndpoints<TContract>()` twice attaches duplicate singleton data source & leaks conventions |
 | `CONC-03` | **P2** | [x] | `Plugins` | Reload exposes new context in `_registry` before old teardown completes; concurrent same-file loads duplicate work |
@@ -275,7 +275,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ---
 
-### [ ] `BUG-09` (`P2`) — CI SourceLink `RepositoryUrl` Timing Bug
+### [x] `BUG-09` (`P2`) — CI SourceLink `RepositoryUrl` Timing Bug
 - **Files & Symbols:**
   - `.github/workflows/ci.yml` (lines 46, 65)
   - `Directory.Build.props` (lines 20–36)
@@ -615,13 +615,13 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ### [ ] `TEST-01` (`P1`) — True End-to-End ASP.NET Core Routing Integration Tests (`TestServer`)
 - **Files & Symbols:**
-  - `test/Mauren.Extensions.Plugins.Test/PluginEndpointsTests.cs`
-  - `test/Mauren.Extensions.Plugins.Test/PluginRazorComponentsTests.cs`
+  - `test/Mauren.Extensions.Plugins.Tests/PluginEndpointsTests.cs`
+  - `test/Mauren.Extensions.Plugins.Tests/PluginRazorComponentsTests.cs`
 - **Problem / Current Behavior:**
   - Current endpoint and Razor tests manually construct `DefaultHttpContext` and directly call `endpoint.RequestDelegate!(httpContext)`. They **never** run through ASP.NET Core's real `EndpointRoutingMiddleware`, `Matcher`, `AuthorizationMiddleware`, `AntiforgeryMiddleware`, or `IChangeToken`-driven route-table rebuild!
   - Bugs in route priority, ambiguous routes, 404 after unload, `MapGroup` prefix matching, or `IChangeToken` subscription would go completely undetected!
 - **Architectural Design Direction & Learning Topics:**
-  - Add `Microsoft.AspNetCore.TestHost` (in-memory `TestServer`) to `Mauren.Extensions.Plugins.Test.csproj` and call `builder.WebHost.UseTestServer()` + `HttpClient client = app.GetTestClient()`.
+  - Add `Microsoft.AspNetCore.TestHost` (in-memory `TestServer`) to `Mauren.Extensions.Plugins.Tests.csproj` and call `builder.WebHost.UseTestServer()` + `HttpClient client = app.GetTestClient()`.
   - Verify real HTTP requests (`GET /plugin/hello` -> `200`, `UnloadAsync` -> `404`, `MapGroup("/api")` -> `200`, `RequireAuthorization()` -> `401/403`, SSR Razor component -> `200` with expected HTML).
 - **Acceptance Criteria:**
   - End-to-end `HttpClient` tests exercise full ASP.NET Core middleware + dynamic routing lifecycle for both Minimal APIs and Razor Components.
@@ -630,7 +630,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ### [ ] `TEST-02` (`P1`) — Regression Tests for Discovered Bugs & Edge Cases
 - **Files & Symbols:**
-  - `test/Mauren.Extensions.Plugins.Test/`
+  - `test/Mauren.Extensions.Plugins.Tests/`
 - **Missing Test Scenarios to Add (ideally TDD-style before/while fixing each `BUG-*`):**
   - `BUG-01`: Forwarding a host service that has keyed registrations; forwarding multiple host singletons for the same service type.
   - `BUG-02`: Plugin assembly containing an open generic `GenericPlugin<T> : ITestPlugin`; `public static class Startup` for both `ConfigureServices` and `MapEndpoints`.
@@ -645,7 +645,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ### [ ] `TEST-03` (`P2`) — Collectible-ALC GC Unload Tests Across All Integrations
 - **Files & Symbols:**
-  - `test/Mauren.Extensions.Plugins.Test/PluginLoadContextStrategyTests.cs` (currently only tests `InMemoryPluginLoadContextFactory` in isolation)
+  - `test/Mauren.Extensions.Plugins.Tests/PluginLoadContextStrategyTests.cs` (currently only tests `InMemoryPluginLoadContextFactory` in isolation)
 - **Problem / Current Behavior:**
   - Only a bare `InMemoryPluginLoadContextFactory` plugin has a `WeakReference` GC collectibility test. We do not have automated regression guards verifying that `HostedServiceManager`, `PluginEndpointDataSource`, `PluginComponentRegistry`, `PluginComponentScopeCache`, `PluginComponentPropertyActivator` (especially after `PERF-01` compiled delegates!), and `ShadowCopyPluginLoadContextFactory` release all strong references on unload!
 - **Acceptance Criteria:**
@@ -655,9 +655,9 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ### [ ] `TEST-04` (`P2`) — Test Suite Structure & Harness Cleanup
 - **Files & Symbols:**
-  - `test/Mauren.Extensions.Plugins.Test/PluginRazorComponentsTests.cs` (1,125 lines)
-  - `test/Mauren.Extensions.Plugins.Test/PluginEndpointsTests.cs` (693 lines)
-  - `test/Mauren.Extensions.Plugins.Test/Infrastructure/`
+  - `test/Mauren.Extensions.Plugins.Tests/PluginRazorComponentsTests.cs` (1,125 lines)
+  - `test/Mauren.Extensions.Plugins.Tests/PluginEndpointsTests.cs` (693 lines)
+  - `test/Mauren.Extensions.Plugins.Tests/Infrastructure/`
 - **Problem / Current Behavior:**
   - `PluginRazorComponentsTests.cs` has grown to 1,125 lines mixing routing, conventions, `IPluginComponentAssemblies`, circuit scoping, widget rendering, and cross-plugin rendering.
   - Boilerplate helpers (`CreateWebApp`, `InvokeEndpointAsync`, `RenderEndpointAsync`, `SimplePluginSource`) are duplicated across files.
