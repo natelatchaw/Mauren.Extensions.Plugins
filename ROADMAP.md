@@ -56,7 +56,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
    - [x] `ARCH-02`
    - [x] `ARCH-03`
 4. [ ] **Day 4 — Contract Evolution & Step 3 Prep:**
-   - [ ] `ARCH-04` (decision)
+   - [x] `ARCH-04` (decision)
    - [ ] `ARCH-05`
    - [x] `ARCH-06`
    - [ ] `TEST-01`
@@ -101,7 +101,7 @@ flowchart TD
     end
 
     subgraph D4["Day 4 — Contract Evolution & Step 3 Prep"]
-        ARCH04["ARCH-04: Package boundary decision"]:::todo
+        ARCH04["ARCH-04 (done): Package boundary decision"]:::done
         ARCH05["ARCH-05: Enrich IPluginContext & lifecycle"]:::todo
         ARCH06["ARCH-06 (done): Public XML doc cleanup"]:::done
         TEST01["TEST-01: TestServer E2E routing"]:::todo
@@ -193,7 +193,7 @@ flowchart TD
 | `ARCH-01` | **P1** | [x] | All Packages | Unify naming (`AddHostedServiceManager` -> `AddPluginHostedServices`), `Add*`/`Map*` parity, and duplicate-call semantics |
 | `ARCH-02` | **P1** | [x] | `Endpoints` | Reorganize flat folder layout, decompose `PluginComponentRegistry` (SRP), and deduplicate convention builders |
 | `ARCH-03` | **P1** | [x] | `Plugins` / `Endpoints` | Reconcile public-only (`GetLoadableExportedTypes`) vs public+internal (`GetLoadableTypes`) discovery asymmetry |
-| `ARCH-04` | **P2** | [ ] | Solution Structure | Decide package boundary for Blazor/Razor components & static assets (`Endpoints` vs `AspNetCore` / split package) |
+| `ARCH-04` | **P2** | [x] | Solution Structure | Decide package boundary for Blazor/Razor components & static assets (`Endpoints` vs `AspNetCore` / split package) |
 | `ARCH-05` | **P2** | [ ] | `Abstractions` / `Hosting` | Enrich `IPluginContext<TContract>` (entry assembly, source path/file), `IPluginLoader`, and `IHostedLifecycleService` |
 | `ARCH-06` | **P2** | [x] | `Plugins` / `Endpoints` | Fix public XML docs referencing `internal` types (`PluginEndpointDataSource`, `StartupEndpointRegistrationStrategy`, etc.) |
 | `PERF-01` | **P1** | [x] | `Endpoints` | Replace reflection `PropertyInfo.SetValue` in `PluginComponentPropertyActivator` with compiled expression trees/delegates |
@@ -549,7 +549,7 @@ flowchart TD
 
 ---
 
-### [ ] `ARCH-04` (`P2`) — Package Boundary Evaluation (`Endpoints` vs `AspNetCore` / `RazorComponents`)
+### [x] `ARCH-04` (`P2`) — Package Boundary Evaluation (`Endpoints` vs `AspNetCore` / `RazorComponents`)
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Endpoints/Mauren.Extensions.Plugins.Endpoints.csproj`
 - **Problem / Current Behavior:**
@@ -563,7 +563,7 @@ flowchart TD
 - **Acceptance Criteria:**
   - Explicit Architecture Decision Record (ADR) settled before Step 3 (`FEAT-01`) locks in public package names and namespaces.
 - **Decisions Recorded:**
-  - **Option B — Single package renamed to `Mauren.Extensions.Plugins.AspNetCore`:** Matches first-party/ecosystem `*.AspNetCore` conventions, keeps zero extra NuGet dependencies (`Microsoft.AspNetCore.App`), and avoids exposing internal plumbing across split packages. Pending one-time rename commit before `FEAT-01`.
+  - **Option B — Single package renamed to `Mauren.Extensions.Plugins.AspNetCore`:** Matches first-party/ecosystem `*.AspNetCore` conventions, keeps zero extra NuGet dependencies (`Microsoft.AspNetCore.App`), and avoids exposing internal plumbing across split packages. Rename completed across solution, namespaces, tests, samples, and docs.
 
 ---
 

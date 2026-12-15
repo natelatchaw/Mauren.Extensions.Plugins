@@ -187,7 +187,7 @@ internal sealed class TestPluginWorkspace : IDisposable
             typeof(IPluginLoader).Assembly,
             typeof(PluginLoaderOptions).Assembly,
             typeof(PluginHostingServiceCollectionExtensions).Assembly,
-            typeof(Endpoints.PluginEndpointOptions).Assembly,
+            typeof(AspNetCore.PluginEndpointOptions).Assembly,
         ];
 
         foreach (Assembly assembly in extraAssemblies)
