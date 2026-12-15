@@ -220,10 +220,20 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
 
                     try
                     {
+                        if (hostedService is IHostedLifecycleService lifecycleService)
+                        {
+                            await lifecycleService.StartingAsync(startTokenSource.Token).ConfigureAwait(false);
+                        }
+
                         // Start the hosted service and provide the per-plugin stopping cancellation token
                         await hostedService.StartAsync(stoppingToken).ConfigureAwait(false);
                         // Add the hosted service that was started to the list of started services
                         startedServices.Add(hostedService);
+
+                        if (hostedService is IHostedLifecycleService startedLifecycleService)
+                        {
+                            await startedLifecycleService.StartedAsync(startTokenSource.Token).ConfigureAwait(false);
+                        }
                     }
                     catch (Exception exception)
                     {
@@ -372,8 +382,18 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
                 using CancellationTokenSource linkedSource =
                     CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
 
+                if (hostedService is IHostedLifecycleService lifecycleService)
+                {
+                    await lifecycleService.StoppingAsync(linkedSource.Token).ConfigureAwait(false);
+                }
+
                 // Stop the hosted service
                 await hostedService.StopAsync(linkedSource.Token).ConfigureAwait(false);
+
+                if (hostedService is IHostedLifecycleService stoppedLifecycleService)
+                {
+                    await stoppedLifecycleService.StoppedAsync(linkedSource.Token).ConfigureAwait(false);
+                }
             }
             catch (Exception exception)
             {

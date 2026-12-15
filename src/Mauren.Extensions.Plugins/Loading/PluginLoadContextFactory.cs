@@ -1,6 +1,7 @@
 ﻿using Mauren.Extensions.Plugins.Internal;
 using Microsoft.Extensions.FileProviders;
 using System;
+using System.Reflection;
 using System.Runtime.Loader;
 
 namespace Mauren.Extensions.Plugins;
@@ -30,7 +31,7 @@ public sealed class PluginLoadContextFactory : IPluginLoadContextFactory
     }
 
     /// <inheritdoc/>
-    public AssemblyLoadContext Load(IFileInfo fileInfo)
+    public PluginLoadResult Load(IFileInfo fileInfo)
     {
         ArgumentNullException.ThrowIfNull(fileInfo);
 
@@ -46,10 +47,10 @@ public sealed class PluginLoadContextFactory : IPluginLoadContextFactory
         try
         {
             // Load the contents of the assembly file
-            pluginLoadContext.LoadFromAssemblyPath(fileInfo.PhysicalPath);
+            Assembly entryAssembly = pluginLoadContext.LoadFromAssemblyPath(fileInfo.PhysicalPath);
 
-            // Return the context
-            return pluginLoadContext;
+            // Return the context and exact entry assembly
+            return new PluginLoadResult(pluginLoadContext, entryAssembly);
         }
         catch (Exception)
         {

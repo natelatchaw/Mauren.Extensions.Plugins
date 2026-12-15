@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Reflection;
 using System.Runtime.Loader;
 using Mauren.Extensions.Plugins.Internal;
 using Microsoft.Extensions.FileProviders;
@@ -42,7 +43,7 @@ public sealed class InMemoryPluginLoadContextFactory : IPluginLoadContextFactory
     }
 
     /// <inheritdoc />
-    public AssemblyLoadContext Load(IFileInfo fileInfo)
+    public PluginLoadResult Load(IFileInfo fileInfo)
     {
         ArgumentNullException.ThrowIfNull(fileInfo);
 
@@ -51,8 +52,8 @@ public sealed class InMemoryPluginLoadContextFactory : IPluginLoadContextFactory
 
         try
         {
-            loadContext.LoadEntryAssembly(fileInfo);
-            return loadContext;
+            Assembly entryAssembly = loadContext.LoadEntryAssembly(fileInfo);
+            return new PluginLoadResult(loadContext, entryAssembly);
         }
         catch
         {

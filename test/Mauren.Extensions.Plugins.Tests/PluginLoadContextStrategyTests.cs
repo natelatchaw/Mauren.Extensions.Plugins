@@ -364,7 +364,7 @@ public sealed class PluginLoadContextStrategyTests
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
         IFileInfo pluginFile = fileProvider.GetFileInfo(plugin.RelativePath);
 
-        AssemblyLoadContext isolatedAlc = isolatedFactory.Load(pluginFile);
+        AssemblyLoadContext isolatedAlc = isolatedFactory.Load(pluginFile).Context;
         try
         {
             Assembly loadedDep = isolatedAlc.LoadFromAssemblyName(new AssemblyName(depName));
@@ -376,7 +376,7 @@ public sealed class PluginLoadContextStrategyTests
             isolatedAlc.Unload();
         }
 
-        AssemblyLoadContext hostFirstAlc = hostFirstFactory.Load(pluginFile);
+        AssemblyLoadContext hostFirstAlc = hostFirstFactory.Load(pluginFile).Context;
         try
         {
             Assembly loadedDep = hostFirstAlc.LoadFromAssemblyName(new AssemblyName(depName));
@@ -415,7 +415,7 @@ public sealed class PluginLoadContextStrategyTests
         PluginLoadContextFactory factory = new(sharingOptions);
 
         using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
-        AssemblyLoadContext alc = factory.Load(fileProvider.GetFileInfo(plugin.RelativePath));
+        AssemblyLoadContext alc = factory.Load(fileProvider.GetFileInfo(plugin.RelativePath)).Context;
         try
         {
             Assembly loadedDep = alc.LoadFromAssemblyName(new AssemblyName(depName));
@@ -498,7 +498,7 @@ public sealed class PluginLoadContextStrategyTests
         public Int32 LoadCount { get; private set; }
         public Boolean Disposed { get; private set; }
 
-        public AssemblyLoadContext Load(IFileInfo fileInfo)
+        public PluginLoadResult Load(IFileInfo fileInfo)
         {
             LoadCount++;
             return _inner.Load(fileInfo);

@@ -605,6 +605,35 @@ public sealed class PluginLoaderTests
     }
 
     [TestMethod]
+    public async Task LoadAsync_PopulatesEntryAssemblySourceFileAndLoadedAt_AndUnloadAllAsyncClearsAllPlugins()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin first = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "Meta1", assemblyName: "MetaPluginOne");
+        CompiledPlugin second = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "Meta2", assemblyName: "MetaPluginTwo");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        IFileInfo firstFile = fileProvider.GetFileInfo(first.RelativePath);
+        DateTimeOffset before = DateTimeOffset.UtcNow;
+        String firstId = await loader.LoadAsync(firstFile);
+        await loader.LoadAsync(fileProvider.GetFileInfo(second.RelativePath));
+        DateTimeOffset after = DateTimeOffset.UtcNow;
+
+        Assert.IsTrue(loader.TryGetPlugin(firstId, out IPluginContext<ITestPlugin>? context));
+        Assert.AreEqual("MetaPluginOne", context.EntryAssembly.GetName().Name);
+        Assert.AreSame(firstFile, context.SourceFile);
+        Assert.IsTrue(context.LoadedAt >= before && context.LoadedAt <= after);
+        Assert.AreEqual(2, loader.Plugins.Count);
+
+        await loader.UnloadAllAsync();
+        Assert.AreEqual(0, loader.Plugins.Count);
+    }
+
+    [TestMethod]
     public async Task ScanAsync_NonExistentRootDirectory_ThrowsInvalidOperationException()
     {
         using ServiceProvider provider = CreateHostProvider();

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Reflection;
 using System.Runtime.Loader;
 using Mauren.Extensions.Plugins.Internal;
 using Microsoft.Extensions.FileProviders;
@@ -64,7 +65,7 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
     }
 
     /// <inheritdoc />
-    public AssemblyLoadContext Load(IFileInfo fileInfo)
+    public PluginLoadResult Load(IFileInfo fileInfo)
     {
         ArgumentNullException.ThrowIfNull(fileInfo);
 
@@ -92,8 +93,8 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
             try
             {
                 loadContext.Unloading += _ => _pendingDeletions.Enqueue(shadowDirectory);
-                loadContext.LoadFromAssemblyPath(shadowEntryPath);
-                return loadContext;
+                Assembly entryAssembly = loadContext.LoadFromAssemblyPath(shadowEntryPath);
+                return new PluginLoadResult(loadContext, entryAssembly);
             }
             catch
             {

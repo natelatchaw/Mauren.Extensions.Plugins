@@ -57,7 +57,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
    - [x] `ARCH-03`
 4. [ ] **Day 4 — Contract Evolution & Step 3 Prep:**
    - [x] `ARCH-04` (decision)
-   - [ ] `ARCH-05`
+   - [x] `ARCH-05`
    - [x] `ARCH-06`
    - [ ] `TEST-01`
 5. [ ] **Day 5 — Feature Delivery & Hardening:**
@@ -102,7 +102,7 @@ flowchart TD
 
     subgraph D4["Day 4 — Contract Evolution & Step 3 Prep"]
         ARCH04["ARCH-04 (done): Package boundary decision"]:::done
-        ARCH05["ARCH-05: Enrich IPluginContext & lifecycle"]:::todo
+        ARCH05["ARCH-05 (done): Enrich IPluginContext & lifecycle"]:::done
         ARCH06["ARCH-06 (done): Public XML doc cleanup"]:::done
         TEST01["TEST-01: TestServer E2E routing"]:::todo
         TEST04["TEST-04: Split Razor test suite"]:::todo
@@ -194,7 +194,7 @@ flowchart TD
 | `ARCH-02` | **P1** | [x] | `Endpoints` | Reorganize flat folder layout, decompose `PluginComponentRegistry` (SRP), and deduplicate convention builders |
 | `ARCH-03` | **P1** | [x] | `Plugins` / `Endpoints` | Reconcile public-only (`GetLoadableExportedTypes`) vs public+internal (`GetLoadableTypes`) discovery asymmetry |
 | `ARCH-04` | **P2** | [x] | Solution Structure | Decide package boundary for Blazor/Razor components & static assets (`Endpoints` vs `AspNetCore` / split package) |
-| `ARCH-05` | **P2** | [ ] | `Abstractions` / `Hosting` | Enrich `IPluginContext<TContract>` (entry assembly, source path/file), `IPluginLoader`, and `IHostedLifecycleService` |
+| `ARCH-05` | **P2** | [x] | `Abstractions` / `Hosting` | Enrich `IPluginContext<TContract>` (entry assembly, source path/file), `IPluginLoader`, and `IHostedLifecycleService` |
 | `ARCH-06` | **P2** | [x] | `Plugins` / `Endpoints` | Fix public XML docs referencing `internal` types (`PluginEndpointDataSource`, `StartupEndpointRegistrationStrategy`, etc.) |
 | `PERF-01` | **P1** | [x] | `Endpoints` | Replace reflection `PropertyInfo.SetValue` in `PluginComponentPropertyActivator` with compiled expression trees/delegates |
 | `PERF-02` | **P2** | [x] | `Hosting` / `Endpoints` | Eliminate O(N²) `_pluginLoader.Plugins.Contains(...)` array snapshots and hoist `HashSet<Assembly>` outside `.Where()` |
@@ -567,7 +567,7 @@ flowchart TD
 
 ---
 
-### [ ] `ARCH-05` (`P2`) — Enrich Core Abstractions (`IPluginContext`, `IPluginLoader`, `IHostedLifecycleService`)
+### [x] `ARCH-05` (`P2`) — Enrich Core Abstractions (`IPluginContext`, `IPluginLoader`, `IHostedLifecycleService`)
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Abstractions/IPluginContext.cs`
   - `src/Mauren.Extensions.Plugins.Abstractions/IPluginLoader.cs`
@@ -584,7 +584,7 @@ flowchart TD
 - **Acceptance Criteria:**
   - `FEAT-01` (Dynamic Static Assets) can cleanly obtain a plugin's entry assembly and asset root without hacking `plugin.Id` or breaking under `InMemory`/`ShadowCopy`.
 - **Progress Note:**
-  - `IPluginLoader<TContract>.TryGetPlugin(String id, out IPluginContext<TContract>? plugin)` was implemented as part of `PERF-02`. Remaining items: `IPluginContext<TContract>` metadata (`EntryAssembly` / source path), `UnloadAllAsync`, and `IHostedLifecycleService`.
+  - Completed: added `PluginLoadResult(AssemblyLoadContext Context, Assembly EntryAssembly)` returned by `IPluginLoadContextFactory.Load(IFileInfo)` so `EntryAssembly` is deterministic across all strategies, added `EntryAssembly`, `SourceFile`, and `LoadedAt` to `IPluginContext<TContract>`, added `TryGetPlugin` (in `PERF-02`) and `UnloadAllAsync` to `IPluginLoader`, and added full `IHostedLifecycleService` stage support (`StartingAsync` / `StartedAsync` / `StoppingAsync` / `StoppedAsync`) in `HostedServiceManager`.
 
 ---
 

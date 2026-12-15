@@ -102,6 +102,19 @@ public interface IPluginLoader
     /// Thrown if the unload operation failed for the provided <paramref name="id"/>.
     /// </exception>
     Task UnloadAsync(String id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Asynchronously unloads all currently loaded plugin contexts.
+    /// </summary>
+    ///
+    /// <param name="cancellationToken">
+    /// A token to monitor for cancellation requests.
+    /// </param>
+    ///
+    /// <returns>
+    /// A <see cref="Task"/> that represents the asynchronous unload operation across all loaded plugins.
+    /// </returns>
+    Task UnloadAllAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>

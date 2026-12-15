@@ -377,6 +377,33 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     }
 
     /// <inheritdoc/>
+    async Task IPluginLoader.UnloadAllAsync(CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+            foreach (String id in _registry.Keys.ToArray())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (_registry.TryRemove(id, out IPluginContext<TContract>? pluginContext))
+                {
+                    await TearDownAsync(pluginContext, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <inheritdoc/>
     async ValueTask IAsyncDisposable.DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -591,7 +618,8 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     private IPluginContext<TContract> CreatePluginContext(IFileInfo file, String? logicalId = null)
     {
         // Load the provided file and create an assembly load context
-        AssemblyLoadContext assemblyLoadContext = _pluginLoadContextFactory.Load(file);
+        PluginLoadResult loadResult = _pluginLoadContextFactory.Load(file);
+        AssemblyLoadContext assemblyLoadContext = loadResult.Context;
 
         // Define the service registration strategy
         IServiceRegistrationStrategy strategy = _serviceRegistrationStrategy;
@@ -609,7 +637,10 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
             {
                 Types = types,
                 Context = assemblyLoadContext,
-                Provider = serviceProvider
+                Provider = serviceProvider,
+                EntryAssembly = loadResult.EntryAssembly,
+                SourceFile = file,
+                LoadedAt = DateTimeOffset.UtcNow,
             };
 
             // Return the constructed plugin context instance

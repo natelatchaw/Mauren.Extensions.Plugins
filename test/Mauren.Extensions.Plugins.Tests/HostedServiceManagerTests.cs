@@ -314,6 +314,63 @@ public sealed class HostedServiceManagerTests
     }
 
     [TestMethod]
+    public async Task HostedLifecycleService_InvokesAllStagesInOrderOnLoadAndUnload()
+    {
+        const String lifecycleWorkerSource = """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.DependencyInjection;
+            using Microsoft.Extensions.Hosting;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class LifecycleWorkerPlugin : ITestPlugin
+            {
+                public string Name => "LifecycleWorker";
+            }
+
+            public sealed class LifecycleWorker(TestEventRecorder recorder) : IHostedLifecycleService
+            {
+                public Task StartingAsync(CancellationToken ct) { recorder.Record("Starting"); return Task.CompletedTask; }
+                public Task StartAsync(CancellationToken ct) { recorder.Record("Start"); return Task.CompletedTask; }
+                public Task StartedAsync(CancellationToken ct) { recorder.Record("Started"); return Task.CompletedTask; }
+                public Task StoppingAsync(CancellationToken ct) { recorder.Record("Stopping"); return Task.CompletedTask; }
+                public Task StopAsync(CancellationToken ct) { recorder.Record("Stop"); return Task.CompletedTask; }
+                public Task StoppedAsync(CancellationToken ct) { recorder.Record("Stopped"); return Task.CompletedTask; }
+            }
+
+            public sealed class Startup
+            {
+                public void ConfigureServices(IServiceCollection services)
+                {
+                    services.AddHostedService<LifecycleWorker>();
+                }
+            }
+            """;
+
+        TestEventRecorder recorder = new();
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(lifecycleWorkerSource, assemblyName: "LifecycleWorkerPlugin");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using IHost host = CreateHost(recorder);
+
+        await host.StartAsync();
+        try
+        {
+            IPluginLoader<ITestPlugin> loader = host.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+            await loader.UnloadAsync(id);
+
+            CollectionAssert.AreEqual(
+                new[] { "Starting", "Start", "Started", "Stopping", "Stop", "Stopped" },
+                recorder.Events.ToArray());
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+    }
+
+    [TestMethod]
     public async Task UnloadPlugin_CancelsPerPluginLinkedStoppingTokenWithoutCancellingHostLifetime()
     {
         TestEventRecorder recorder = new();
