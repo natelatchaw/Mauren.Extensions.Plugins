@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -74,7 +75,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     private readonly ConcurrentDictionary<String, IPluginContext<TContract>> _registry = new();
 
     /// <inheritdoc/>
-    public IReadOnlyCollection<IPluginContext<TContract>> Plugins => _registry.Values.ToArray();
+    IReadOnlyCollection<IPluginContext<TContract>> IPluginLoader<TContract>.Plugins => [.. _registry.Values];
 
     /// <summary>
     /// Serializes load and unload operations (and their handler notifications), so that
@@ -110,8 +111,8 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     /// </summary>
     private volatile IPluginLifecycleHandler<TContract>[] _handlers = [];
 
-    /// <inheritdoc/>
-    public IDisposable Subscribe(IPluginLifecycleHandler<TContract> handler)
+    /// <inheritdoc />
+    IDisposable IPluginLoader<TContract>.Subscribe(IPluginLifecycleHandler<TContract> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
 
@@ -121,6 +122,13 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         }
 
         return new Subscription(this, handler);
+    }
+
+    /// <inheritdoc />
+    Boolean IPluginLoader<TContract>.TryGetPlugin(String id, [NotNullWhen(true)] out IPluginContext<TContract>? plugin)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        return _registry.TryGetValue(id, out plugin);
     }
 
     /// <summary>

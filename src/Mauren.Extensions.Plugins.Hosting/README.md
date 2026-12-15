@@ -12,10 +12,10 @@ dotnet add package Mauren.Extensions.Plugins.Hosting
 
 ```csharp
 builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration);
-builder.Services.AddHostedServiceManager<IMyPlugin>();
+builder.Services.AddPluginHostedServices<IMyPlugin>();
 ```
 
-`AddHostedServiceManager<TContract>` registers a background service that subscribes to `IPluginLoader<TContract>` as an `IPluginLifecycleHandler<TContract>`. Once the host is running, the loader awaits it on every load and unload—so a plugin's hosted services have started when `LoadAsync` returns and have stopped before the plugin's container is disposed. Plugins loaded before the host starts are picked up automatically when the host starts.
+`AddPluginHostedServices<TContract>` registers a background service that subscribes to `IPluginLoader<TContract>` as an `IPluginLifecycleHandler<TContract>`. Once the host is running, the loader awaits it on every load and unload—so a plugin's hosted services have started when `LoadAsync` returns and have stopped before the plugin's container is disposed. Plugins loaded before the host starts are picked up automatically when the host starts.
 
 ## Behavior
 

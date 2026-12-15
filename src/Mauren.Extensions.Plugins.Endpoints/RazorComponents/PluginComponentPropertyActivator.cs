@@ -4,10 +4,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
-namespace Mauren.Extensions.Plugins.Endpoints.Internal;
+namespace Mauren.Extensions.Plugins.Endpoints;
 
 /// <summary>
 /// An <see cref="IComponentPropertyActivator"/> that resolves <see cref="InjectAttribute"/>-annotated
@@ -22,6 +23,19 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
     /// </summary>
     private const BindingFlags PropertyBindingFlags =
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+    
+    /// <summary>
+    /// Cached <see cref="MethodInfo"/> for <see cref="ResolveRequiredService"/>, invoked by compiled property activators.
+    /// </summary>
+    private static readonly MethodInfo ResolveRequiredServiceMethod = typeof(PluginComponentPropertyActivator)
+        .GetMethod(nameof(ResolveRequiredService), BindingFlags.NonPublic | BindingFlags.Static)!;
+    
+    /// <summary>
+    /// Cached <see cref="MethodInfo"/> for <see cref="ResolveRequiredKeyedService"/>, invoked by compiled property activators.
+    /// </summary>
+    private static readonly MethodInfo ResolveRequiredKeyedServiceMethod = typeof(PluginComponentPropertyActivator)
+            .GetMethod(nameof(ResolveRequiredKeyedService),BindingFlags.NonPublic | BindingFlags.Static)!;
+    
 
     /// <summary>
     /// The shared registry used to map plugin component assemblies to their owning plugin service providers.
@@ -264,6 +278,180 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
     /// </returns>
     private static Action<IServiceProvider, IComponent> CreateDefaultActivator(Type componentType)
     {
+        // Discover all injectable properties on the provided component's type
+        List<InjectableProperty> injectableProperties = DiscoverInjectableProperties(componentType);
+        // If no injectable properties were found, return an empty delegate
+        if (injectableProperties.Count == 0)
+        {
+            return static (_, _) => { };
+        }
+        
+        // Define the lambda's parameters: (IServiceProvider serviceProvider, IComponent component) => ...
+        ParameterExpression serviceProviderParameter = Expression.Parameter(typeof(IServiceProvider), "serviceProvider");
+        ParameterExpression componentParameter = Expression.Parameter(typeof(IComponent), "component");
+
+        // Each expression in this list becomes one statement inside the generated lambda body.
+        List<Expression> statements = new(injectableProperties.Count);
+        foreach ((PropertyInfo injectablePropertyInfo, Object? injectablePropertyKey) in injectableProperties)
+        {
+            MethodInfo setterMethodInfo = injectablePropertyInfo.SetMethod!;
+
+            // Cast `component` to the exact type that declares the property: (DeclaringType)component.
+            // Using DeclaringType (instead of componentType) is required for private/protected setters on base classes.
+            UnaryExpression componentExpression = Expression.Convert(
+                componentParameter, 
+                injectablePropertyInfo.DeclaringType!);
+
+            // Build a call to our static helper that resolves the service (or throws if missing) and returns Object.
+            // Constant expressions bake metadata directly into the lambda so no reflection happens at runtime.
+            MethodCallExpression resolvedValue = injectablePropertyKey switch
+            {
+                // Keyed [Inject(Key = ...)] property
+                not null => Expression.Call(
+                    ResolveRequiredKeyedServiceMethod,
+                    serviceProviderParameter,
+                    Expression.Constant(injectablePropertyInfo.PropertyType, typeof(Type)),
+                    Expression.Constant(injectablePropertyKey, typeof(Object)),
+                    Expression.Constant(injectablePropertyInfo.Name, typeof(String)),
+                    Expression.Constant(componentType.FullName ?? componentType.Name, typeof(String))),
+                // Standard [Inject] property
+                null => Expression.Call(
+                    ResolveRequiredServiceMethod,
+                    serviceProviderParameter,
+                    Expression.Constant(injectablePropertyInfo.PropertyType, typeof(Type)),
+                    Expression.Constant(injectablePropertyInfo.Name, typeof(String)),
+                    Expression.Constant(componentType.FullName ?? componentType.Name, typeof(String))),
+            };
+
+            // Cast/unbox the returned Object to the property's actual type: (PropertyType)resolvedValue.
+            UnaryExpression convertedExpression = Expression.Convert(
+                resolvedValue, 
+                injectablePropertyInfo.PropertyType);
+
+            // Invoke the property's set_<Name> method directly: ((DeclaringType)component).set_Property((PropertyType)resolvedValue).
+            // Using Expression.Call (instead of Expression.Assign/Property) works cleanly for private and init-only setters.
+            MethodCallExpression callExpression = Expression.Call(
+                componentExpression, 
+                setterMethodInfo, 
+                convertedExpression);
+
+            statements.Add(callExpression);
+        }
+
+        // Combine all setter statements into a single code block `{ stmt1; stmt2; ... }`.
+        BlockExpression body = Expression.Block(statements);
+
+        // Wrap the block into a typed lambda and compile it into executable IL:
+        // (IServiceProvider serviceProvider, IComponent component) => { stmt1; stmt2; ... }
+        return Expression
+            .Lambda<Action<IServiceProvider, IComponent>>(body, serviceProviderParameter, componentParameter)
+            .Compile();
+    }
+
+    /// <summary>
+    /// Resolves a required non-keyed service for a component property, throwing if it is not registered.
+    /// </summary>
+    ///
+    /// <param name="serviceProvider">
+    /// The <see cref="IServiceProvider"/> used to resolve the service.
+    /// </param>
+    ///
+    /// <param name="serviceType">
+    /// The property's service <see cref="Type"/>.
+    /// </param>
+    ///
+    /// <param name="propertyName">
+    /// The name of the target component property.
+    /// </param>
+    ///
+    /// <param name="componentTypeName">
+    /// The full name of the component type being activated.
+    /// </param>
+    ///
+    /// <returns>
+    /// The resolved service instance.
+    /// </returns>
+    private static Object ResolveRequiredService(IServiceProvider serviceProvider, Type serviceType,
+        String propertyName, String componentTypeName)
+    {
+        if (serviceProvider.GetService(serviceType) is not { } value)
+        {
+            throw new InvalidOperationException(String.Join(' ',
+                $"Cannot provide a value for property '{propertyName}' on type '{componentTypeName}'.",
+                $"There is no registered service of type '{serviceType}'."));
+        }
+
+        return value;
+    }
+
+    /// <summary>
+    /// Resolves a required keyed service for a component property, throwing if the provider does not
+    /// support keyed services or if the service is not registered.
+    /// </summary>
+    ///
+    /// <param name="serviceProvider">
+    /// The <see cref="IServiceProvider"/> used to resolve the service.
+    /// </param>
+    ///
+    /// <param name="serviceType">
+    /// The property's service <see cref="Type"/>.
+    /// </param>
+    ///
+    /// <param name="serviceKey">
+    /// The service key declared on <see cref="InjectAttribute.Key"/>.
+    /// </param>
+    ///
+    /// <param name="propertyName">
+    /// The name of the target component property.
+    /// </param>
+    ///
+    /// <param name="componentTypeName">
+    /// The full name of the component type being activated.
+    /// </param>
+    ///
+    /// <returns>
+    /// The resolved service instance.
+    /// </returns>
+    private static Object ResolveRequiredKeyedService(IServiceProvider serviceProvider, Type serviceType,
+        Object serviceKey, String propertyName, String componentTypeName)
+    {
+        if (serviceProvider is not IKeyedServiceProvider keyedServiceProvider)
+        {
+            throw new InvalidOperationException(String.Join(' ',
+                $"Cannot provide a value for keyed property '{propertyName}'.",
+                $"The service provider does not implement IKeyedServiceProvider."));
+        }
+        
+        if (keyedServiceProvider.GetKeyedService(serviceType, serviceKey) is not { } value)
+        {
+            throw new InvalidOperationException(String.Join(' ',
+                $"Cannot provide a value for property '{propertyName}' on type '{componentTypeName}'.",
+                $"There is no registered service of type '{serviceType}' and key '{serviceKey}'."));
+        }
+
+        return value;
+    }
+
+    /// <summary>
+    /// Discovers all writable, non-indexer <see cref="InjectAttribute"/>-annotated instance properties
+    /// declared on <paramref name="componentType"/> and its base types.
+    /// </summary>
+    ///
+    /// <remarks>
+    /// Overridden virtual setters are deduplicated by base definition so each virtual slot is
+    /// populated once, while <see langword="new"/> properties that hide base-class properties are
+    /// preserved so both properties are injected.
+    /// </remarks>
+    ///
+    /// <param name="componentType">
+    /// The Razor component <see cref="Type"/> to inspect.
+    /// </param>
+    ///
+    /// <returns>
+    /// A list of discovered <see cref="InjectableProperty"/> entries for <paramref name="componentType"/>.
+    /// </returns>
+    private static List<InjectableProperty> DiscoverInjectableProperties(Type componentType)
+    {
         List<InjectableProperty> properties = [];
         HashSet<MethodInfo> seenSetterSlots = new();
 
@@ -299,63 +487,8 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
                 properties.Add(new InjectableProperty(property, injectAttribute.Key));
             }
         }
-
-        if (properties.Count == 0)
-        {
-            return static (_, _) => { };
-        }
-
-        InjectableProperty[] captured = [.. properties];
-
-        return (IServiceProvider serviceProvider, IComponent component) =>
-        {
-            foreach (InjectableProperty injectable in captured)
-            {
-                Object? value = ResolvePropertyService(serviceProvider, injectable);
-                if (value is null)
-                {
-                    String keyDetail = injectable.Key is null ? String.Empty : $" and key '{injectable.Key}'";
-                    throw new InvalidOperationException(
-                        $"Cannot provide a value for property '{injectable.Property.Name}' on type '{componentType.FullName}'. " +
-                        $"There is no registered service of type '{injectable.Property.PropertyType}'{keyDetail}.");
-                }
-
-                injectable.Property.SetValue(component, value);
-            }
-        };
-    }
-
-    /// <summary>
-    /// Resolves the service value for an <see cref="InjectableProperty"/>, supporting both
-    /// standard and keyed <see cref="InjectAttribute"/> declarations.
-    /// </summary>
-    ///
-    /// <param name="serviceProvider">
-    /// The <see cref="IServiceProvider"/> used to resolve the service.
-    /// </param>
-    ///
-    /// <param name="injectable">
-    /// The metadata describing the target property and optional service key.
-    /// </param>
-    ///
-    /// <returns>
-    /// The resolved service instance, or <see langword="null"/> if not registered.
-    /// </returns>
-    private static Object? ResolvePropertyService(IServiceProvider serviceProvider, InjectableProperty injectable)
-    {
-        if (injectable.Key is null)
-        {
-            return serviceProvider.GetService(injectable.Property.PropertyType);
-        }
-
-        if (serviceProvider is IKeyedServiceProvider keyedServiceProvider)
-        {
-            return keyedServiceProvider.GetKeyedService(injectable.Property.PropertyType, injectable.Key);
-        }
-
-        throw new InvalidOperationException(
-            $"Cannot provide a value for keyed property '{injectable.Property.Name}': " +
-            "the service provider does not implement IKeyedServiceProvider.");
+        
+        return properties;
     }
 
     /// <summary>

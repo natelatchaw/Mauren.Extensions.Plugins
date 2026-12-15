@@ -3,7 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Mauren.Extensions.Plugins.Endpoints.Internal;
+namespace Mauren.Extensions.Plugins.Endpoints;
 
 /// <summary>
 /// Adapts an <see cref="IPluginLoader{TContract}"/> to <see cref="IPluginComponentSource"/>
@@ -41,10 +41,16 @@ internal sealed class PluginComponentSource<TContract> : IPluginComponentSource
         Handler handler = new(registry);
         IDisposable subscription = _pluginLoader.Subscribe(handler);
 
-        // Subscribe before snapshotting so concurrent loads cannot be missed
+        // Subscribe before snapshotting so concurrent loads cannot be missed;
+        // duplicate observations are safe because handling is idempotent
         foreach (IPluginContext<TContract> pluginContext in _pluginLoader.Plugins)
         {
-            if (!_pluginLoader.Plugins.Contains(pluginContext)) continue;
+            // Skip plugins that were unloaded or reloaded since the snapshot was taken
+            if (!_pluginLoader.TryGetPlugin(pluginContext.Id, out IPluginContext<TContract>? current) ||
+                !ReferenceEquals(current, pluginContext))
+            {
+                continue;
+            }
 
             registry.RegisterPlugin(typeof(TContract), pluginContext.Id, pluginContext.Context.Assemblies,
                 pluginContext.Provider);

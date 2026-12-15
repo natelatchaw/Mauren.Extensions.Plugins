@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using Microsoft.AspNetCore.Routing;
 
-namespace Mauren.Extensions.Plugins.Endpoints.Internal;
+namespace Mauren.Extensions.Plugins.Endpoints;
 
 /// <summary>
 /// Adapts a per-type <see cref="IEndpointRegistrationStrategy"/> to the

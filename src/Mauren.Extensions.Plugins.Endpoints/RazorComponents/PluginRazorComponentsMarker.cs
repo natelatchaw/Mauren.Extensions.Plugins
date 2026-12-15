@@ -1,4 +1,4 @@
-﻿namespace Mauren.Extensions.Plugins.Endpoints.Internal;
+﻿namespace Mauren.Extensions.Plugins.Endpoints;
 
 /// <summary>
 /// Marker service registered by <c>AddPluginRazorComponents&lt;TContract&gt;</c> so

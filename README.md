@@ -96,7 +96,7 @@ builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration, options =>
 });
 
 // Optional: manage plugin IHostedService workers
-builder.Services.AddHostedServiceManager<IMyPlugin>();
+builder.Services.AddPluginHostedServices<IMyPlugin>();
 
 // Optional: dynamically map plugin HTTP endpoints (and optionally Razor components)
 builder.Services.AddPluginEndpoints<IMyPlugin>();
@@ -118,7 +118,7 @@ await app.RunAsync();
 
 ## Documentation
 
-See each package's README for full API details, configuration options (including assembly sharing options in `Mauren.Extensions.Plugins`), and customization guides:
+See the [Architecture & Concurrency Guide](docs/architecture.md) for the high-level lifecycle, locking, and unload model, and each package's README for full API details, configuration options (including assembly sharing options in `Mauren.Extensions.Plugins`), and customization guides:
 
 - [Mauren.Extensions.Plugins.Abstractions](src/Mauren.Extensions.Plugins.Abstractions/README.md)
 - [Mauren.Extensions.Plugins](src/Mauren.Extensions.Plugins/README.md)

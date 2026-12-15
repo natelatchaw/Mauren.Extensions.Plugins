@@ -1,4 +1,3 @@
-using Mauren.Extensions.Plugins.Endpoints.Internal;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -7,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -22,7 +22,8 @@ namespace Mauren.Extensions.Plugins.Endpoints;
 /// <typeparam name="TContract">
 /// The plugin contract interface or base class type.
 /// </typeparam>
-internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, IPluginLifecycleHandler<TContract>, IDisposable
+internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, IPluginLifecycleHandler<TContract>,
+    IDisposable
 {
     /// <summary>
     /// The named-options key used to isolate <see cref="PluginEndpointOptions"/> for <typeparamref name="TContract"/>.
@@ -47,7 +48,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// <summary>
     /// The collection of mappers used to discover and register endpoints from plugin assemblies.
     /// </summary>
-    private readonly IReadOnlyList<IPluginEndpointMapper> _endpointMappers;
+    private readonly IReadOnlyList<IPluginEndpointMapper> _pluginEndpointMappers;
 
     /// <summary>
     /// The plugin loader whose lifecycle events drive dynamic endpoint updates.
@@ -78,7 +79,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// <summary>
     /// The currently registered base (pre-convention) endpoints grouped by plugin context identifier.
     /// </summary>
-    private readonly Dictionary<String, PluginEntry> _pluginEndpoints;
+    private readonly Dictionary<String, PluginEndpointRegistration> _pluginEndpoints;
 
     /// <summary>
     /// Standard endpoint conventions registered via <see cref="PluginEndpointConventionBuilder.Add"/>.
@@ -127,7 +128,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// The host application's root <see cref="IServiceProvider"/>.
     /// </param>
     ///
-    /// <param name="endpointMappers">
+    /// <param name="pluginEndpointMappers">
     /// The collection of <see cref="IPluginEndpointMapper"/> instances used to discover and map endpoints from plugin assemblies.
     /// </param>
     ///
@@ -138,31 +139,35 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// </param>
     internal PluginEndpointDataSource(ILogger<PluginEndpointDataSource<TContract>> logger,
         IPluginLoader<TContract> pluginLoader, IServiceProvider hostServiceProvider,
-        IReadOnlyList<IPluginEndpointMapper> endpointMappers,
+        IReadOnlyList<IPluginEndpointMapper> pluginEndpointMappers,
         IOptionsMonitor<PluginEndpointOptions>? optionsMonitor = null)
     {
         _logger = logger;
         _pluginLoader = pluginLoader;
         _hostServiceProvider = hostServiceProvider;
-        _endpointMappers = endpointMappers;
+        _pluginEndpointMappers = pluginEndpointMappers;
         _optionsMonitor = optionsMonitor;
 
-        _lock = new();
+        _lock = new Lock();
         _pluginEndpoints = [];
 
         _endpoints = [];
-        _changeTokenSource = new();
-        _changeToken = new(_changeTokenSource.Token);
+        _changeTokenSource = new CancellationTokenSource();
+        _changeToken = new CancellationChangeToken(_changeTokenSource.Token);
         _disposed = false;
 
         _subscription = _pluginLoader.Subscribe(this);
 
-        // Subscribe before taking the snapshot so that no plugin can be missed;
-        // Register is idempotent (keyed by plugin ID) so a plugin seen by both is harmless
+        // Subscribe before snapshotting so concurrent loads cannot be missed;
+        // duplicate observations are safe because handling is idempotent
         foreach (IPluginContext<TContract> pluginContext in _pluginLoader.Plugins)
         {
-            // Skip plugins that were unloaded since the snapshot was taken
-            if (_pluginLoader.Plugins.Contains(pluginContext) is false) continue;
+            // Skip plugins that were unloaded or reloaded since the snapshot was taken
+            if (!_pluginLoader.TryGetPlugin(pluginContext.Id, out IPluginContext<TContract>? current) ||
+                !ReferenceEquals(current, pluginContext))
+            {
+                continue;
+            }
 
             Register(pluginContext);
         }
@@ -222,23 +227,205 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// </summary>
     internal void RemapLoadedPlugins()
     {
-        IReadOnlyCollection<IPluginContext<TContract>> loadedPlugins = _pluginLoader.Plugins;
-        if (loadedPlugins.Count == 0)
+        IReadOnlyCollection<IPluginContext<TContract>> loadedPluginContexts = _pluginLoader.Plugins;
+        if (loadedPluginContexts.Count == 0)
         {
             return;
         }
 
-        foreach (IPluginContext<TContract> pluginContext in loadedPlugins)
+        // Initialize a list with capacity for all loaded plugin contexts
+        List<PluginEndpointUpdate> pendingPluginUpdates = new(loadedPluginContexts.Count);
+        // Iterate over loaded plugin contexts
+        foreach (IPluginContext<TContract> pluginContext in loadedPluginContexts)
         {
-            // Skip plugins that were unloaded since the snapshot was taken
-            if (_pluginLoader.Plugins.Contains(pluginContext) is false) continue;
+            // Skip plugins that were unloaded or reloaded since the snapshot was taken
+            if (!_pluginLoader.TryGetPlugin(pluginContext.Id, out IPluginContext<TContract>? current) ||
+                !ReferenceEquals(current, pluginContext))
+            {
+                continue;
+            }
 
-            Register(pluginContext);
+            // If the attempt to build a plugin update was successful 
+            if (TryBuildPluginUpdate(pluginContext, out PluginEndpointUpdate? pluginUpdate))
+            {
+                // Add the built PluginEndpointUpdate to the pendingPluginUpdates
+                pendingPluginUpdates.Add(pluginUpdate);
+            }
+        }
+
+        // Commit the list of pending PluginEndpointUpdate items
+        CommitPendingPluginUpdates(pendingPluginUpdates);
+    }
+
+    /// <summary>
+    /// Atomically applies a batch of pending endpoint updates under a single lock acquisition,
+    /// rebuilding the endpoint snapshot and rotating the change token at most once.
+    /// </summary>
+    ///
+    /// <remarks>
+    /// If rebuilding the snapshot throws (for example, from a failing convention), all entries
+    /// modified by this batch are rolled back to their previous state.
+    /// </remarks>
+    ///
+    /// <param name="values">
+    /// The pending <see cref="PluginEndpointUpdate"/> items to apply.
+    /// </param>
+    private void CommitPendingPluginUpdates(params IEnumerable<PluginEndpointUpdate> values)
+    {
+        CancellationTokenSource? cancellationTokenSource = null;
+        PluginEndpointUpdate[] pluginUpdates = values as PluginEndpointUpdate[] ?? [.. values];
+        List<PluginEndpointRollback> rollback = new(pluginUpdates.Length);
+
+        if (pluginUpdates.Length == 0)
+        {
+            return;
+        }
+        
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            foreach (PluginEndpointUpdate pluginUpdate in pluginUpdates)
+            {
+                Boolean hadPrevious = _pluginEndpoints.TryGetValue(pluginUpdate.PluginId, out PluginEndpointRegistration? previousRegistration);
+
+                if (pluginUpdate.ExistingGate is not null &&
+                    (previousRegistration is null || !ReferenceEquals(previousRegistration.Gate, pluginUpdate.ExistingGate)))
+                {
+                    continue;
+                }
+
+                switch (pluginUpdate.Registration)
+                {
+                    case null when !hadPrevious:
+                        continue;
+                    case null:
+                        rollback.Add(new PluginEndpointRollback(pluginUpdate.PluginId, previousRegistration, hadPrevious));
+                        _pluginEndpoints.Remove(pluginUpdate.PluginId);
+                        break;
+                    case { } registration:
+                        rollback.Add(new PluginEndpointRollback(pluginUpdate.PluginId, previousRegistration, hadPrevious));
+                        _pluginEndpoints[pluginUpdate.PluginId] = registration;
+                        break;
+                }
+            }
+
+            if (rollback.Count == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                cancellationTokenSource = RebuildAndSwapTokenLocked();
+            }
+            catch
+            {
+                foreach (PluginEndpointRollback entryRollback in rollback)
+                {
+                    switch (entryRollback.Registration)
+                    {
+                        case not null when entryRollback.HadPrevious:
+                            _pluginEndpoints[entryRollback.PluginId] = entryRollback.Registration;
+                            break;
+                        default:
+                            _pluginEndpoints.Remove(entryRollback.PluginId);
+                            break;
+                    }
+                }
+
+                throw;
+            }
+        }
+        
+        cancellationTokenSource.Cancel();
+        cancellationTokenSource.Dispose();
+
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            foreach (PluginEndpointUpdate pluginUpdate in pluginUpdates)
+            {
+                if (pluginUpdate.Registration is null)
+                {
+                    continue;
+                }
+
+                _logger.Log(LogLevel.Information, "Registered {Count} endpoints from plugin {Id}",
+                    pluginUpdate.Registration.Endpoints.Count, pluginUpdate.PluginId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Builds a pending endpoint update for <paramref name="pluginContext"/> outside the registry lock,
+    /// reusing any existing <see cref="PluginRequestGate"/> so in-flight requests drain cleanly on unload.
+    /// </summary>
+    ///
+    /// <param name="pluginContext">
+    /// The loaded <see cref="IPluginContext{TContract}"/> whose endpoints should be mapped.
+    /// </param>
+    ///
+    /// <param name="pluginUpdate">
+    /// When this method returns <see langword="true"/>, contains the constructed
+    /// <see cref="PluginEndpointUpdate"/> (with a <see langword="null"/> registration when the plugin maps zero endpoints);
+    /// otherwise, <see langword="null"/>.
+    /// </param>
+    ///
+    /// <returns>
+    /// <see langword="true"/> if mapping succeeded and the data source is not disposed;
+    /// otherwise, <see langword="false"/>.
+    /// </returns>
+    private Boolean TryBuildPluginUpdate(IPluginContext<TContract> pluginContext,
+        [NotNullWhen(true)] out PluginEndpointUpdate? pluginUpdate)
+    {
+        try
+        {
+            PluginRequestGate? existingGate;
+            lock (_lock)
+            {
+                if (_disposed)
+                {
+                    pluginUpdate = null;
+                    return false;
+                }
+
+                existingGate = _pluginEndpoints.TryGetValue(pluginContext.Id, out PluginEndpointRegistration? existingRegistration)
+                    ? existingRegistration.Gate
+                    : null;
+            }
+
+            PluginRequestGate gate = existingGate ?? new PluginRequestGate();
+            PluginEndpointRouteBuilder pluginEndpointRouteBuilder = new(pluginContext.Provider, gate);
+            IReadOnlyList<Assembly> assemblies = [.. pluginContext.Context.Assemblies];
+
+            foreach (IPluginEndpointMapper pluginEndpointMapper in _pluginEndpointMappers)
+            {
+                pluginEndpointMapper.MapEndpoints(assemblies, pluginEndpointRouteBuilder, _hostServiceProvider);
+            }
+
+            IReadOnlyList<Endpoint> endpoints = pluginEndpointRouteBuilder.BuildEndpoints();
+            PluginEndpointRegistration? registration = endpoints is { Count: 0 } ? null : new PluginEndpointRegistration(endpoints, gate);
+            pluginUpdate = new PluginEndpointUpdate(pluginContext.Id, registration, existingGate);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            if (_logger.IsEnabled(LogLevel.Error))
+            {
+                _logger.Log(LogLevel.Error, exception, "Failed to map endpoints for plugin {Id}", pluginContext.Id);
+            }
+
+            pluginUpdate = null;
+            return false;
         }
     }
 
     /// <inheritdoc/>
-    ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
+    ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> plugin,
+        CancellationToken cancellationToken)
     {
         // Mapping endpoints is synchronous, CPU-bound work
         Register(plugin);
@@ -262,7 +449,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     }
 
     /// <inheritdoc/>
-    public void Dispose()
+    void IDisposable.Dispose()
     {
         lock (_lock)
         {
@@ -333,99 +520,9 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// </param>
     private void Register(IPluginContext<TContract> pluginContext)
     {
-        try
+        if (TryBuildPluginUpdate(pluginContext, out PluginEndpointUpdate? pluginUpdate))
         {
-            PluginRequestGate? existingGate;
-            lock (_lock)
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                existingGate = _pluginEndpoints.TryGetValue(pluginContext.Id, out PluginEntry? existingEntry)
-                    ? existingEntry.Gate
-                    : null;
-            }
-
-            // Reuse the existing gate when remapping a live plugin so in-flight requests
-            // from the previous endpoint snapshot are still drained on unload
-            PluginRequestGate gate = existingGate ?? new PluginRequestGate();
-            // Initialize a new endpoint route builder via the plugin context's service provider
-            PluginEndpointRouteBuilder endpointRouteBuilder = new(pluginContext.Provider, gate);
-            IReadOnlyList<Assembly> assemblies = pluginContext.Context.Assemblies.ToList();
-
-            foreach (IPluginEndpointMapper endpointMapper in _endpointMappers)
-            {
-                endpointMapper.MapEndpoints(assemblies, endpointRouteBuilder, _hostServiceProvider);
-            }
-
-            IReadOnlyList<Endpoint> endpoints = endpointRouteBuilder.BuildEndpoints();
-            if (endpoints.Count == 0)
-            {
-                Unregister(pluginContext);
-                return;
-            }
-
-            CancellationTokenSource cancellationTokenSource;
-
-            lock (_lock)
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                Boolean hadPrevious = _pluginEndpoints.TryGetValue(pluginContext.Id, out PluginEntry? previousEntry);
-                // If we attempted to reuse a gate but the plugin was unloaded or replaced while mapping,
-                // abort instead of resurrecting stale endpoints with a potentially drained gate
-                if (existingGate is not null &&
-                    (previousEntry is null || ReferenceEquals(previousEntry.Gate, existingGate) is false))
-                {
-                    return;
-                }
-
-                // Store the built endpoints under the plugin context's ID
-                _pluginEndpoints[pluginContext.Id] = new PluginEntry(endpoints, gate);
-
-                try
-                {
-                    // Swap the active change token and return the old cancellation token source
-                    cancellationTokenSource = RebuildAndSwapTokenLocked();
-                }
-                catch
-                {
-                    // Roll back so a failing convention does not leave broken endpoints in the registry
-                    if (hadPrevious && previousEntry is not null)
-                    {
-                        _pluginEndpoints[pluginContext.Id] = previousEntry;
-                    }
-                    else
-                    {
-                        _pluginEndpoints.Remove(pluginContext.Id);
-                    }
-
-                    throw;
-                }
-            }
-
-            // Cancel the old cancellation token source
-            cancellationTokenSource.Cancel();
-            // Dispose the old cancellation token source
-            cancellationTokenSource.Dispose();
-
-            if (_logger.IsEnabled(LogLevel.Information))
-            {
-                _logger.Log(LogLevel.Information, "Registered {count} endpoints from plugin {id}", endpoints.Count,
-                    pluginContext.Id);
-            }
-        }
-        catch (Exception exception)
-        {
-            if (_logger.IsEnabled(LogLevel.Error))
-            {
-                _logger.Log(LogLevel.Error, exception, "Failed to map endpoints for plugin {id}", pluginContext.Id);
-            }
+            CommitPendingPluginUpdates(pluginUpdate);
         }
     }
 
@@ -454,7 +551,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
             }
 
             // If the plugin context was removed by ID successfully
-            if (_pluginEndpoints.Remove(pluginContext.Id, out PluginEntry? entry))
+            if (_pluginEndpoints.Remove(pluginContext.Id, out PluginEndpointRegistration? entry))
             {
                 gate = entry.Gate;
                 // Swap the active change token and return the old cancellation token source
@@ -563,6 +660,15 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     }
 
     /// <summary>
+    /// Minimal <see cref="EndpointBuilder"/> for customizing non-<see cref="RouteEndpoint"/> instances.
+    /// </summary>
+    private sealed class DefaultEndpointBuilder : EndpointBuilder
+    {
+        /// <inheritdoc />
+        public override Endpoint Build() => new(RequestDelegate, new EndpointMetadataCollection(Metadata), DisplayName);
+    }
+
+    /// <summary>
     /// Tracks the registered base endpoints and request drain gate for a single loaded plugin.
     /// </summary>
     ///
@@ -573,14 +679,41 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// <param name="Gate">
     /// The <see cref="PluginRequestGate"/> coordinating in-flight request draining on unload.
     /// </param>
-    private sealed record PluginEntry(IReadOnlyList<Endpoint> Endpoints, PluginRequestGate Gate);
-}
+    private sealed record PluginEndpointRegistration(IReadOnlyList<Endpoint> Endpoints, PluginRequestGate Gate);
 
-/// <summary>
-/// Minimal <see cref="EndpointBuilder"/> for customizing non-<see cref="RouteEndpoint"/> instances.
-/// </summary>
-file sealed class DefaultEndpointBuilder : EndpointBuilder
-{
-    /// <inheritdoc />
-    public override Endpoint Build() => new(RequestDelegate, new EndpointMetadataCollection(Metadata), DisplayName);
+    /// <summary>
+    /// Represents a pending endpoint addition, replacement, or removal for a single plugin.
+    /// </summary>
+    ///
+    /// <param name="PluginId">
+    /// The unique identifier of the plugin being updated.
+    /// </param>
+    ///
+    /// <param name="Registration">
+    /// The new <see cref="PluginEndpointRegistration"/> to store, or <see langword="null"/> to remove the plugin's endpoints.
+    /// </param>
+    ///
+    /// <param name="ExistingGate">
+    /// The <see cref="PluginRequestGate"/> observed prior to mapping, used to detect concurrent
+    /// unload or replacement when committing.
+    /// </param>
+    private sealed record PluginEndpointUpdate(String PluginId, PluginEndpointRegistration? Registration, PluginRequestGate? ExistingGate);
+
+    /// <summary>
+    /// Captures the prior registry state for a single plugin so a failed batch commit can be rolled back.
+    /// </summary>
+    ///
+    /// <param name="PluginId">
+    /// The unique identifier of the plugin whose entry was modified.
+    /// </param>
+    ///
+    /// <param name="Registration">
+    /// The prior <see cref="PluginEndpointRegistration"/> to restore, or <see langword="null"/> if none existed.
+    /// </param>
+    ///
+    /// <param name="HadPrevious">
+    /// <see langword="true"/> if an entry existed for <paramref name="PluginId"/> before the commit;
+    /// otherwise, <see langword="false"/>.
+    /// </param>
+    private sealed record PluginEndpointRollback(String PluginId, PluginEndpointRegistration? Registration, Boolean HadPrevious);
 }

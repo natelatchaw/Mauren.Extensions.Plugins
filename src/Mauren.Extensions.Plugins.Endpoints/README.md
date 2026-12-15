@@ -225,6 +225,7 @@ builder.Services.AddPluginEndpoints<IMyPlugin>(options =>
 
 ## Related packages
 
+- [Architecture & Concurrency Guide](../../docs/architecture.md): high-level lifecycle, locking, batch remap, and unload invariants.
 - `Mauren.Extensions.Plugins.Abstractions`: the contracts this package depends on.
 - `Mauren.Extensions.Plugins`: the default loader implementation.
 - `Mauren.Extensions.Plugins.Hosting`: runs plugin `IHostedService`s.

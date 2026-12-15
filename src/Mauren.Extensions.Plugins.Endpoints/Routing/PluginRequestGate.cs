@@ -2,7 +2,7 @@
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Mauren.Extensions.Plugins.Endpoints.Internal;
+namespace Mauren.Extensions.Plugins.Endpoints;
 
 /// <summary>
 /// Tracks active HTTP requests executing against a plugin's endpoints and allows

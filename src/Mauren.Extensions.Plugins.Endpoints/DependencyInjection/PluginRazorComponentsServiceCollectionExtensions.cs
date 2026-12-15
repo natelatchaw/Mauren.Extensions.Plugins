@@ -1,6 +1,5 @@
 ﻿using System;
 using Mauren.Extensions.Plugins.Endpoints;
-using Mauren.Extensions.Plugins.Endpoints.Internal;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 

@@ -1239,9 +1239,184 @@ public sealed class PluginRazorComponentsTests
         }
     }
 
+    [TestMethod]
+    public async Task PropertyActivator_PopulatesValueTypeInjectProperty()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
+        builder.Services.AddSingleton(typeof(ValueTypeInjectDependency), new ValueTypeInjectDependency(42));
+
+        WebApplication app = builder.Build();
+        await using (app)
+        {
+            IComponentPropertyActivator activator = app.Services.GetRequiredService<IComponentPropertyActivator>();
+            ValueTypePropertyComponent component = new();
+
+            activator.GetActivator(typeof(ValueTypePropertyComponent)).Invoke(app.Services, component);
+
+            Assert.AreEqual(42, component.Dependency.Number);
+        }
+    }
+
+    [TestMethod]
+    public async Task PropertyActivator_CompiledActivator_DoesNotPreventCollectiblePluginAlcUnload()
+    {
+        const String pluginSource = """
+            using Microsoft.AspNetCore.Components;
+            using Microsoft.Extensions.DependencyInjection;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class CollectibleActivatorPlugin : ITestPlugin
+            {
+                public string Name => "CollectibleActivator";
+            }
+
+            public sealed class CollectibleDependency
+            {
+                public string Message { get; } = "HelloFromPlugin";
+            }
+
+            public static class Startup
+            {
+                public static void ConfigureServices(IServiceCollection services)
+                {
+                    services.AddSingleton<CollectibleDependency>();
+                }
+            }
+
+            public sealed class CollectibleComponent : ComponentBase
+            {
+                [Inject]
+                public CollectibleDependency Dependency { get; set; } = null!;
+            }
+            """;
+
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(pluginSource, assemblyName: "CollectibleActivatorPlugin");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration, options => options.UseInMemoryLoading());
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
+
+        WebApplication app = builder.Build();
+        await using (app)
+        {
+            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            IComponentPropertyActivator activator = app.Services.GetRequiredService<IComponentPropertyActivator>();
+
+            WeakReference alcWeakRef = await LoadActivateComponentAndUnloadAsync(
+                loader,
+                activator,
+                fileProvider.GetFileInfo(compiled.RelativePath));
+
+            for (Int32 i = 0; i < 10 && alcWeakRef.IsAlive; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            Assert.IsFalse(
+                alcWeakRef.IsAlive,
+                "Expected unloaded collectible AssemblyLoadContext with compiled property activator to be garbage collected.");
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> LoadActivateComponentAndUnloadAsync(
+        IPluginLoader<ITestPlugin> loader,
+        IComponentPropertyActivator activator,
+        IFileInfo fileInfo)
+    {
+        String id = await loader.LoadAsync(fileInfo);
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+        WeakReference weakRef = new(context.Context, trackResurrection: true);
+
+        Assembly pluginAssembly = context.Types.Single().Assembly;
+        Type componentType = pluginAssembly.GetType("CollectibleComponent", throwOnError: true)!;
+        IComponent component = (IComponent)Activator.CreateInstance(componentType)!;
+
+        activator.GetActivator(componentType).Invoke(context.Provider, component);
+
+        Object? injectedValue = componentType.GetProperty("Dependency")!.GetValue(component);
+        Assert.IsNotNull(injectedValue);
+
+        await loader.UnloadAsync(id);
+        return weakRef;
+    }
+
+    [TestMethod]
+    public async Task AddInteractiveServerRenderMode_WithMultiplePreloadedPlugins_FiresChangeTokenOnce()
+    {
+        const String pluginTemplate = """
+            using Microsoft.AspNetCore.Components;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class BatchPlugin : ITestPlugin
+            {
+                public string Name => "Batch";
+            }
+
+            [Route("/plugin/batch")]
+            public sealed class BatchPage : ComponentBase
+            {
+            }
+            """;
+
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin plugin1 = workspace.CompilePlugin(
+            pluginTemplate.Replace("/plugin/batch", "/plugin/one"),
+            subdirectory: "BatchRemap1",
+            assemblyName: "BatchRemapRazorPlugin1");
+        CompiledPlugin plugin2 = workspace.CompilePlugin(
+            pluginTemplate.Replace("/plugin/batch", "/plugin/two"),
+            subdirectory: "BatchRemap2",
+            assemblyName: "BatchRemapRazorPlugin2");
+        CompiledPlugin plugin3 = workspace.CompilePlugin(
+            pluginTemplate.Replace("/plugin/batch", "/plugin/three"),
+            subdirectory: "BatchRemap3",
+            assemblyName: "BatchRemapRazorPlugin3");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        PluginRazorComponentsEndpointConventionBuilder? conventionBuilder = null;
+        (WebApplication app, EndpointDataSource dataSource) = CreateBlazorWebApp(
+            configureConventions: builder => conventionBuilder = builder,
+            enableInteractiveServer: true);
+
+        await using (app)
+        {
+            IPluginLoader<ITestPlugin> loader = app.Services.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            await loader.LoadAsync(fileProvider.GetFileInfo(plugin1.RelativePath));
+            await loader.LoadAsync(fileProvider.GetFileInfo(plugin2.RelativePath));
+            await loader.LoadAsync(fileProvider.GetFileInfo(plugin3.RelativePath));
+            Assert.AreEqual(3, dataSource.Endpoints.Count);
+
+            Int32 changeCount = 0;
+            using IDisposable tokenSubscription = Microsoft.Extensions.Primitives.ChangeToken.OnChange(
+                dataSource.GetChangeToken,
+                () => Interlocked.Increment(ref changeCount));
+
+            conventionBuilder!.AddInteractiveServerRenderMode();
+
+            Assert.AreEqual(1, changeCount, "RemapLoadedPlugins should rotate the change token exactly once per batch.");
+            Assert.AreEqual(3, dataSource.Endpoints.Count);
+        }
+    }
+
     private sealed record BaseInjectDependency(String Value);
 
     private sealed record DerivedInjectDependency(String Value);
+
+    private readonly record struct ValueTypeInjectDependency(Int32 Number);
+
+    private sealed class ValueTypePropertyComponent : ComponentBase
+    {
+        [Inject]
+        public ValueTypeInjectDependency Dependency { get; set; }
+    }
 
     private class HiddenPropertyBaseComponent : ComponentBase
     {

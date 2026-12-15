@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.FileProviders;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -147,4 +148,23 @@ public interface IPluginLoader<TContract> : IPluginLoader
     /// An <see cref="IDisposable"/> that unsubscribes the handler when disposed.
     /// </returns>
     IDisposable Subscribe(IPluginLifecycleHandler<TContract> handler);
+
+    /// <summary>
+    /// Attempts to retrieve the currently loaded plugin context with the specified identifier.
+    /// </summary>
+    ///
+    /// <param name="id">
+    /// The unique identifier of the plugin context to retrieve.
+    /// </param>
+    ///
+    /// <param name="plugin">
+    /// When this method returns <see langword="true"/>, contains the loaded
+    /// <see cref="IPluginContext{TContract}"/>; otherwise, <see langword="null"/>.
+    /// </param>
+    ///
+    /// <returns>
+    /// <see langword="true"/> if a plugin with the specified <paramref name="id"/> is currently loaded;
+    /// otherwise, <see langword="false"/>.
+    /// </returns>
+    Boolean TryGetPlugin(String id, [NotNullWhen(true)] out IPluginContext<TContract>? plugin);
 }

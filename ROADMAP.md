@@ -2,7 +2,7 @@
 
 > **Repository Baseline (as of audit)**
 > - **Branch:** `feat/razor-config-and-clean-unloading`
-> - **Version:** `0.3.0` | **TFM:** `net11.0` | **Build:** Clean (0 warnings) | **Tests:** 96 / 96 passing
+> - **Version:** `0.3.0` | **TFM:** `net11.0` | **Build:** Clean (0 warnings) | **Tests:** 107 / 107 passing
 > - **Packages:** `Mauren.Extensions.Plugins.Abstractions`, `Mauren.Extensions.Plugins`, `Mauren.Extensions.Plugins.Hosting`, `Mauren.Extensions.Plugins.Endpoints`
 
 ---
@@ -46,15 +46,15 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
    - [x] `CONC-02`
    - [x] `CONC-03`
    - [x] `CONC-04`
-3. [ ] **Day 3 — Blazor / Endpoints Scoping, Performance & Structure:**
+3. [x] **Day 3 — Blazor / Endpoints Scoping, Performance & Structure:**
    - [x] `BUG-05`
    - [x] `BUG-07`
-   - [ ] `PERF-01`
-   - [ ] `PERF-02`
-   - [ ] `PERF-03`
-   - [ ] `ARCH-01`
-   - [ ] `ARCH-02`
-   - [ ] `ARCH-03`
+   - [x] `PERF-01`
+   - [x] `PERF-02`
+   - [x] `PERF-03`
+   - [x] `ARCH-01`
+   - [x] `ARCH-02`
+   - [x] `ARCH-03`
 4. [ ] **Day 4 — Contract Evolution & Step 3 Prep:**
    - [ ] `ARCH-04` (decision)
    - [ ] `ARCH-05`
@@ -67,6 +67,109 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
    - [ ] `DEVX-01`
    - [ ] `DEVX-02`
    - [ ] `TEST-03`
+
+```mermaid
+flowchart TD
+    classDef done fill:#1e4620,stroke:#4caf50,color:#e8f5e9
+    classDef todo fill:#1f2937,stroke:#60a5fa,color:#f3f4f6
+    classDef optional fill:#2d2638,stroke:#a78bfa,color:#f3e8ff,stroke-dasharray: 4 3
+
+    subgraph D1["Day 1 — Core Correctness & DI Safety"]
+        BUG01["BUG-01 (done): CopyHostServices"]:::done
+        BUG02["BUG-02 (done): Open generics & static Startup"]:::done
+        BUG04["BUG-04 (done): ScanAsync cancellation & IDs"]:::done
+    end
+
+    subgraph D2["Day 2 — Isolation, Hosting & Unload Concurrency"]
+        BUG03["BUG-03 (done): HostedServiceManager CT & timeout"]:::done
+        BUG06["BUG-06 (done): Assembly sharing isolation"]:::done
+        CONC01["CONC-01 (done): Endpoint unload drain"]:::done
+        CONC02["CONC-02 (done): MapPluginEndpoints dedup"]:::done
+        CONC03["CONC-03 (done): Reload registry ordering"]:::done
+        CONC04["CONC-04 (done): Lazy factory creation"]:::done
+    end
+
+    subgraph D3["Day 3 — Blazor Scoping, Perf & Structure"]
+        BUG05["BUG-05 (done): CompositeServiceProvider"]:::done
+        BUG07["BUG-07 (done): Property activator parity"]:::done
+        PERF01["PERF-01 (done): Compiled property setters"]:::done
+        PERF02["PERF-02 (done): O(N^2) snapshot cleanup"]:::done
+        PERF03["PERF-03 (done): Batch RemapLoadedPlugins"]:::done
+        ARCH01["ARCH-01 (done): API naming & overload parity"]:::done
+        ARCH02["ARCH-02 (done): Endpoints folder & SRP"]:::done
+        ARCH03["ARCH-03 (done): Type discovery asymmetry"]:::done
+    end
+
+    subgraph D4["Day 4 — Contract Evolution & Step 3 Prep"]
+        ARCH04["ARCH-04: Package boundary decision"]:::todo
+        ARCH05["ARCH-05: Enrich IPluginContext & lifecycle"]:::todo
+        ARCH06["ARCH-06 (done): Public XML doc cleanup"]:::done
+        TEST01["TEST-01: TestServer E2E routing"]:::todo
+        TEST04["TEST-04: Split Razor test suite"]:::todo
+    end
+
+    subgraph D5["Day 5 — Feature Delivery & Hardening"]
+        FEAT01["FEAT-01: Dynamic Static Assets & CSS"]:::todo
+        BUG08["BUG-08: ShadowCopy guards & cleanup"]:::todo
+        BUG09["BUG-09 (done): CI SourceLink timing"]:::done
+        PERF04["PERF-04: LoggerMessage migration"]:::todo
+        DEVX01["DEVX-01: .editorconfig hygiene"]:::todo
+        DEVX02["DEVX-02: Analyzers & CI gates"]:::todo
+        DEVX03["DEVX-03: LICENSE & multi-targeting"]:::optional
+        TEST02["TEST-02: Regression & parity tests"]:::todo
+        TEST03["TEST-03: Collectible ALC GC tests"]:::todo
+    end
+
+    subgraph OPT["Follow-Up / Optional Features"]
+        FEAT02["FEAT-02: Dynamic auth policies"]:::optional
+        FEAT03["FEAT-03: Hot-reload file watcher"]:::optional
+        FEAT04["FEAT-04: Metrics & ActivitySource"]:::optional
+    end
+
+    %% Core correctness into Day 2
+    BUG01 --> BUG03
+    BUG01 --> BUG06
+    BUG02 --> CONC02
+    BUG04 --> CONC03
+
+    %% Day 2 into Day 3
+    CONC01 --> PERF03
+    CONC02 --> ARCH02
+    CONC03 --> BUG08
+    CONC04 --> BUG08
+    BUG03 --> ARCH01
+    BUG03 --> ARCH05
+    BUG06 --> ARCH05
+
+    %% Day 3 internal & into Day 4
+    BUG05 --> TEST01
+    BUG07 --> PERF01
+    BUG07 --> TEST02
+    PERF01 --> TEST03
+    PERF02 --> ARCH02
+    PERF03 --> ARCH02
+    ARCH01 --> ARCH04
+    ARCH02 --> ARCH04
+    ARCH03 --> ARCH05
+    ARCH06 --> DEVX02
+
+    %% Day 4 into Day 5
+    ARCH04 --> FEAT01
+    ARCH05 --> FEAT01
+    TEST01 --> FEAT01
+    TEST04 --> TEST01
+    TEST04 --> TEST02
+    TEST04 --> TEST03
+
+    %% Day 5 & Optional follow-ups
+    BUG08 --> TEST03
+    BUG09 --> DEVX03
+    PERF04 --> DEVX01
+    DEVX01 --> DEVX02
+    FEAT01 --> FEAT02
+    ARCH05 --> FEAT03
+    PERF04 --> FEAT04
+```
 
 ---
 
@@ -87,15 +190,15 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 | `CONC-02` | **P1** | [x] | `Endpoints` | Calling `MapPluginEndpoints<TContract>()` twice attaches duplicate singleton data source & leaks conventions |
 | `CONC-03` | **P2** | [x] | `Plugins` | Reload exposes new context in `_registry` before old teardown completes; concurrent same-file loads duplicate work |
 | `CONC-04` | **P2** | [x] | `Plugins` | `PluginLoaderOptions` eagerly instantiates disposable `IPluginLoadContextFactory` (leaks if overridden/unused) |
-| `ARCH-01` | **P1** | [ ] | All Packages | Unify naming (`AddHostedServiceManager` -> `AddPluginHostedServices`), `Add*`/`Map*` parity, and duplicate-call semantics |
-| `ARCH-02` | **P1** | [ ] | `Endpoints` | Reorganize flat folder layout, decompose `PluginComponentRegistry` (SRP), and deduplicate convention builders |
-| `ARCH-03` | **P1** | [ ] | `Plugins` / `Endpoints` | Reconcile public-only (`GetLoadableExportedTypes`) vs public+internal (`GetLoadableTypes`) discovery asymmetry |
+| `ARCH-01` | **P1** | [x] | All Packages | Unify naming (`AddHostedServiceManager` -> `AddPluginHostedServices`), `Add*`/`Map*` parity, and duplicate-call semantics |
+| `ARCH-02` | **P1** | [x] | `Endpoints` | Reorganize flat folder layout, decompose `PluginComponentRegistry` (SRP), and deduplicate convention builders |
+| `ARCH-03` | **P1** | [x] | `Plugins` / `Endpoints` | Reconcile public-only (`GetLoadableExportedTypes`) vs public+internal (`GetLoadableTypes`) discovery asymmetry |
 | `ARCH-04` | **P2** | [ ] | Solution Structure | Decide package boundary for Blazor/Razor components & static assets (`Endpoints` vs `AspNetCore` / split package) |
 | `ARCH-05` | **P2** | [ ] | `Abstractions` / `Hosting` | Enrich `IPluginContext<TContract>` (entry assembly, source path/file), `IPluginLoader`, and `IHostedLifecycleService` |
 | `ARCH-06` | **P2** | [x] | `Plugins` / `Endpoints` | Fix public XML docs referencing `internal` types (`PluginEndpointDataSource`, `StartupEndpointRegistrationStrategy`, etc.) |
-| `PERF-01` | **P1** | [ ] | `Endpoints` | Replace reflection `PropertyInfo.SetValue` in `PluginComponentPropertyActivator` with compiled expression trees/delegates |
-| `PERF-02` | **P2** | [ ] | `Hosting` / `Endpoints` | Eliminate O(N²) `_pluginLoader.Plugins.Contains(...)` array snapshots and hoist `HashSet<Assembly>` outside `.Where()` |
-| `PERF-03` | **P2** | [ ] | `Endpoints` | Batch `PluginEndpointDataSource.RemapLoadedPlugins()` into one lock acquisition and one change-token swap |
+| `PERF-01` | **P1** | [x] | `Endpoints` | Replace reflection `PropertyInfo.SetValue` in `PluginComponentPropertyActivator` with compiled expression trees/delegates |
+| `PERF-02` | **P2** | [x] | `Hosting` / `Endpoints` | Eliminate O(N²) `_pluginLoader.Plugins.Contains(...)` array snapshots and hoist `HashSet<Assembly>` outside `.Where()` |
+| `PERF-03` | **P2** | [x] | `Endpoints` | Batch `PluginEndpointDataSource.RemapLoadedPlugins()` into one lock acquisition and one change-token swap |
 | `PERF-04` | **P2** | [ ] | All Packages | Migrate runtime `_logger.Log(...)` calls to source-generated `[LoggerMessage]` and unify structured log keys |
 | `FEAT-01` | **P1** | [ ] | `Endpoints` | **Step 3 — Dynamic Static Web Assets & Scoped CSS** (`wwwroot`, `/_content/{Asm}/...`, `*.styles.css` / `*.bundle.scp.css`) |
 | `FEAT-02` | **P2** | [ ] | `Endpoints` | **Step 4 (Optional) — Plugin-Defined Authorization Policies & Handlers** (collectible-safe dynamic auth) |
@@ -363,7 +466,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ## 3. Architecture, Project Structure, Namespacing & API Consistency
 
-### [ ] `ARCH-01` (`P1`) — Cross-Package API Naming, Overloads & Registration Consistency
+### [x] `ARCH-01` (`P1`) — Cross-Package API Naming, Overloads & Registration Consistency
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Hosting/PluginHostingServiceCollectionExtensions.cs` (`AddHostedServiceManager<TContract>`)
   - `src/Mauren.Extensions.Plugins/PluginServiceCollectionExtensions.cs` (`AddPluginLoader<TContract>`)
@@ -382,10 +485,14 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 - **Acceptance Criteria:**
   - All host DI entry points follow `AddPlugin*<TContract>` naming and work smoothly in minimal DI containers without `AddLogging()`.
   - `builder.Services.AddPluginLoader<IMyPlugin>()` works without passing `builder.Configuration`.
+- **Decisions Recorded:**
+  - Clean rename of `AddHostedServiceManager<TContract>` → `AddPluginHostedServices<TContract>` (no `[Obsolete]` shim, pre-1.0).
+  - Added `AddPluginLoader<TContract>(this IServiceCollection, Action<PluginLoaderOptions>?)` overload resolving `IConfiguration` from DI with a zero-dependency `NullConfiguration` fallback, and stored per-contract `PluginLoaderOptions` in `PluginLoaderOptionsHolder<TContract>` so repeated calls compose synchronously (preserving fail-fast argument validation inside `configureOptions` and the `internal` constructor on `PluginLoaderOptions`).
+  - Switched `MapPluginEndpoints` and `MapPluginRazorComponents` to `GetService<ILogger<...>>() ?? NullLogger<...>.Instance`.
 
 ---
 
-### [ ] `ARCH-02` (`P1`) — Folder Reorganization & SRP Decomposition in `Mauren.Extensions.Plugins.Endpoints`
+### [x] `ARCH-02` (`P1`) — Folder Reorganization & SRP Decomposition in `Mauren.Extensions.Plugins.Endpoints`
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Endpoints/` (all 25 files currently flat in root + flat `Internal/`)
   - `src/Mauren.Extensions.Plugins.Endpoints/Internal/PluginComponentRegistry.cs` (454 lines, 3 responsibilities)
@@ -413,10 +520,15 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
   - Optionally extract a shared `internal abstract class PluginConventionBuilderBase : IEndpointConventionBuilder` (or keep sealed types delegating cleanly).
 - **Acceptance Criteria:**
   - Feature boundaries are obvious at a glance in Solution Explorer; `PluginComponentRegistry` only owns component-assembly & component-scope tracking; all public namespaces remain clean and ergonomic.
+- **Decisions Recorded:**
+  - Reorganized into `DependencyInjection/`, `Builder/`, `Routing/`, `Scoping/`, `RazorComponents/`, and `Internal/` via `git mv`; `PluginEndpointLifetimeTracker` was already extracted during `CONC-02`.
+  - Flattened `Mauren.Extensions.Plugins.Endpoints.Internal` into `Mauren.Extensions.Plugins.Endpoints` and configured `NamespaceFoldersToSkip` in `Mauren.Extensions.Plugins.Endpoints.csproj.DotSettings` so public API stays in one flat namespace without Rider warnings.
+  - Kept `PluginEndpointConventionBuilder` and `PluginRazorComponentsEndpointConventionBuilder` as separate `sealed` classes (C# forbids `public` classes inheriting an `internal abstract` base class).
+  - Added [architecture.md](docs/architecture.md) documenting the concurrency rules, lock order, batch remap, and graceful unload invariants.
 
 ---
 
-### [ ] `ARCH-03` (`P1`) — Reconcile Public vs. Internal Type Discovery Asymmetry
+### [x] `ARCH-03` (`P1`) — Reconcile Public vs. Internal Type Discovery Asymmetry
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins/Internal/AssemblyExtensions.cs` (`GetLoadableExportedTypes` — public types only)
   - `src/Mauren.Extensions.Plugins.Endpoints/Internal/AssemblyExtensions.cs` (`GetLoadableTypes` — public + internal types)
@@ -432,6 +544,8 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
   - Update XML docs and package READMEs to state visibility requirements clearly.
 - **Acceptance Criteria:**
   - `ConfigureServices` and `MapEndpoints` follow identical visibility rules for `Startup` classes, backed by tests for both.
+- **Decisions Recorded:**
+  - Option A: `Startup` classes allow `public` + `internal` in both `ConfigureServices` (`PluginContainerFactory` via `GetLoadableTypes()`) and `MapEndpoints` (`TypeEndpointRegistrationMapper`); `TContract` implementations and routable `@page` components remain `public`-only.
 
 ---
 
@@ -448,6 +562,8 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
   - Record the final decision in this section before shipping `0.4.0` / `1.0.0`.
 - **Acceptance Criteria:**
   - Explicit Architecture Decision Record (ADR) settled before Step 3 (`FEAT-01`) locks in public package names and namespaces.
+- **Decisions Recorded:**
+  - **Option B — Single package renamed to `Mauren.Extensions.Plugins.AspNetCore`:** Matches first-party/ecosystem `*.AspNetCore` conventions, keeps zero extra NuGet dependencies (`Microsoft.AspNetCore.App`), and avoids exposing internal plumbing across split packages. Pending one-time rename commit before `FEAT-01`.
 
 ---
 
@@ -467,6 +583,8 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
   - Support `IHostedLifecycleService` stages in `HostedServiceManager` matching `Microsoft.Extensions.Hosting.Internal.Host` semantics.
 - **Acceptance Criteria:**
   - `FEAT-01` (Dynamic Static Assets) can cleanly obtain a plugin's entry assembly and asset root without hacking `plugin.Id` or breaking under `InMemory`/`ShadowCopy`.
+- **Progress Note:**
+  - `IPluginLoader<TContract>.TryGetPlugin(String id, out IPluginContext<TContract>? plugin)` was implemented as part of `PERF-02`. Remaining items: `IPluginContext<TContract>` metadata (`EntryAssembly` / source path), `UnloadAllAsync`, and `IHostedLifecycleService`.
 
 ---
 
@@ -485,7 +603,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ## 4. Performance & Allocation Optimizations
 
-### [ ] `PERF-01` (`P1`) — Replace Per-Activation Reflection in `PluginComponentPropertyActivator`
+### [x] `PERF-01` (`P1`) — Replace Per-Activation Reflection in `PluginComponentPropertyActivator`
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Endpoints/Internal/PluginComponentPropertyActivator.cs` (`CreateDefaultActivator`, lines 234–287)
 - **Problem / Current Behavior:**
@@ -500,7 +618,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ---
 
-### [ ] `PERF-02` (`P2`) — Eliminate O(N²) Catch-Up Snapshots & Repeated `Assemblies` Enumeration
+### [x] `PERF-02` (`P2`) — Eliminate O(N²) Catch-Up Snapshots & Repeated `Assemblies` Enumeration
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Hosting/HostedServiceManager.cs` (lines 88–96, 154–164)
   - `src/Mauren.Extensions.Plugins.Endpoints/PluginEndpointDataSource.cs` (lines 128–134, 188–194)
@@ -517,7 +635,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ---
 
-### [ ] `PERF-03` (`P2`) — Batch `PluginEndpointDataSource.RemapLoadedPlugins()` Updates
+### [x] `PERF-03` (`P2`) — Batch `PluginEndpointDataSource.RemapLoadedPlugins()` Updates
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Endpoints/PluginEndpointDataSource.cs` (`RemapLoadedPlugins`, lines 180–195)
 - **Problem / Current Behavior:**

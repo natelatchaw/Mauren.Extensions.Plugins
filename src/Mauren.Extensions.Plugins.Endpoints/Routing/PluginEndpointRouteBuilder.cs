@@ -6,7 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace Mauren.Extensions.Plugins.Endpoints.Internal;
+namespace Mauren.Extensions.Plugins.Endpoints;
 
 /// <summary>
 /// An <see cref="IEndpointRouteBuilder"/> scoped to a single plugin that collects mapped endpoints

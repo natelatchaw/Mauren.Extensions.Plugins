@@ -26,7 +26,7 @@ public static class PluginHostingServiceCollectionExtensions
     /// <returns>
     /// The <see cref="IServiceCollection"/> for chaining.
     /// </returns>
-    public static IServiceCollection AddHostedServiceManager<TContract>(this IServiceCollection services)
+    public static IServiceCollection AddPluginHostedServices<TContract>(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
 

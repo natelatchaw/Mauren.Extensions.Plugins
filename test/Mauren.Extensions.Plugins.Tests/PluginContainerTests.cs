@@ -421,6 +421,52 @@ public sealed class PluginContainerTests
     }
 
     [TestMethod]
+    public async Task InternalStartupClass_ConfigureServices_IsDiscoveredAndExecuted()
+    {
+        const String pluginSource = """
+            using Microsoft.Extensions.DependencyInjection;
+            using Mauren.Extensions.Plugins.Tests.Infrastructure;
+
+            public sealed class InternalStartupPlugin : ITestPlugin
+            {
+                public string Name => "InternalStartup";
+            }
+
+            public sealed class InternalPluginService
+            {
+                public string Message => "from-internal-startup";
+            }
+
+            internal sealed class InternalStartup
+            {
+                public void ConfigureServices(IServiceCollection services)
+                {
+                    services.AddSingleton<InternalPluginService>();
+                }
+            }
+            """;
+
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(pluginSource, assemblyName: "InternalStartupPlugin");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>();
+
+        using ServiceProvider hostProvider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = hostProvider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+        IPluginContext<ITestPlugin> context = loader.Plugins.Single();
+
+        Type serviceType = context.Types.Single().Assembly.GetType("InternalPluginService", throwOnError: true)!;
+        Object? instance = context.Provider.GetService(serviceType);
+
+        Assert.IsNotNull(instance);
+        Assert.AreEqual("from-internal-startup", serviceType.GetProperty("Message")!.GetValue(instance));
+    }
+
+    [TestMethod]
     public async Task PluginTypeDiscoverer_IgnoresOpenGenericPluginAndStartupTypes()
     {
         const String genericPluginSource = """

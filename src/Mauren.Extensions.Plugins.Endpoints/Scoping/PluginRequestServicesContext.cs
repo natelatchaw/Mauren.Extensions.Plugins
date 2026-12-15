@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Threading;
 
-namespace Mauren.Extensions.Plugins.Endpoints.Internal;
+namespace Mauren.Extensions.Plugins.Endpoints;
 
 /// <summary>
 /// Captures the active composite <see cref="IServiceProvider"/> and owning plugin root

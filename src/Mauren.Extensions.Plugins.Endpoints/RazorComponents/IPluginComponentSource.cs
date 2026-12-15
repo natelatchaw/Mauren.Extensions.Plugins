@@ -1,6 +1,6 @@
 ﻿using System;
 
-namespace Mauren.Extensions.Plugins.Endpoints.Internal;
+namespace Mauren.Extensions.Plugins.Endpoints;
 
 /// <summary>
 /// Connects a contract-specific plugin loader to the shared <see cref="PluginComponentRegistry"/>.

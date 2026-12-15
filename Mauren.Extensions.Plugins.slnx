@@ -5,6 +5,7 @@
     <File Path=".gitlab-ci.yml" />
     <File Path="debug-site-design.md" />
     <File Path="Directory.Build.props" />
+    <File Path="docs/architecture.md" />
     <File Path="global.json" />
     <File Path="README.md" />
     <File Path="ROADMAP.md" />

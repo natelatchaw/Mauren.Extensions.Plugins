@@ -30,19 +30,19 @@ internal sealed class PluginContainerFactory : IPluginContainerFactory
             CopyHostServices(services, serviceProvider, serviceDescriptors, logger);
         }
 
-        // Get a collection of exported types from the assembly load context's assemblies collection
-        // that have been determined to be capable of registering services
-        IEnumerable<Type> exportedTypes = assemblyLoadContext.Assemblies
-            // Select loadable exported types from each assembly
-            .SelectMany((Assembly assembly) => assembly.GetLoadableExportedTypes())
+        // Get a collection of loadable types (public and internal) from the assembly load context's
+        // assemblies that have been determined to be capable of registering services
+        IEnumerable<Type> loadableTypes = assemblyLoadContext.Assemblies
+            // Select loadable types from each assembly
+            .SelectMany((Assembly assembly) => assembly.GetLoadableTypes())
             // Filter to types matching the service registration strategy's predicate
             .Where(serviceRegistrationStrategy.ProvidesServices.Invoke);
 
-        // Iterate over the collection of exported types
-        foreach (Type exportedType in exportedTypes)
+        // Iterate over the collection of loadable types
+        foreach (Type loadableType in loadableTypes)
         {
             // Apply the type's registration logic to the service collection instance
-            serviceRegistrationStrategy.Apply(exportedType, services);
+            serviceRegistrationStrategy.Apply(loadableType, services);
         }
 
         // Iterate over the collection of discovered types

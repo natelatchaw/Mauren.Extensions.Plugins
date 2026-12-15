@@ -49,6 +49,35 @@ public static class PluginServiceCollectionExtensions
 
     /// <summary>
     /// Registers an isolated <see cref="IPluginLoader{TContract}"/> and its <typeparamref name="TContract"/>
+    /// <see langword="type"/> discoverer, resolving <see cref="IConfiguration"/> from the host service
+    /// provider (falling back to an empty configuration when none is registered).
+    /// </summary>
+    ///
+    /// <typeparam name="TContract">
+    /// The plugin contract <see langword="interface"/> or base <see langword="class"/> <see langword="type"/>.
+    /// </typeparam>
+    ///
+    /// <param name="services">
+    /// The <see cref="IServiceCollection"/> to add services to.
+    /// </param>
+    ///
+    /// <param name="configureOptions">
+    /// An optional <see langword="delegate"/> to configure custom loader options or registration strategies.
+    /// Multiple calls compose cleanly via <c>Microsoft.Extensions.Options</c>.
+    /// </param>
+    ///
+    /// <returns>
+    /// The <see cref="IServiceCollection"/> for chaining.
+    /// </returns>
+    public static IServiceCollection AddPluginLoader<TContract>(this IServiceCollection services,
+        Action<PluginLoaderOptions>? configureOptions = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        return AddPluginLoaderCore<TContract>(services, explicitConfiguration: null, configureOptions);
+    }
+
+    /// <summary>
+    /// Registers an isolated <see cref="IPluginLoader{TContract}"/> and its <typeparamref name="TContract"/>
     /// <see langword="type"/> discoverer.
     /// </summary>
     ///
@@ -66,6 +95,7 @@ public static class PluginServiceCollectionExtensions
     ///
     /// <param name="configureOptions">
     /// An optional <see langword="delegate"/> to configure custom loader options or registration strategies.
+    /// Multiple calls compose cleanly via <c>Microsoft.Extensions.Options</c>.
     /// </param>
     ///
     /// <returns>
@@ -76,9 +106,43 @@ public static class PluginServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
+        return AddPluginLoaderCore<TContract>(services, configuration, configureOptions);
+    }
 
+    /// <summary>
+    /// Core registration helper for <see cref="IPluginLoader{TContract}"/> supporting optional explicit
+    /// <see cref="IConfiguration"/> and composable named <see cref="PluginLoaderOptions"/>.
+    /// </summary>
+    ///
+    /// <typeparam name="TContract">
+    /// The plugin contract <see langword="interface"/> or base <see langword="class"/> <see langword="type"/>.
+    /// </typeparam>
+    ///
+    /// <param name="services">
+    /// The <see cref="IServiceCollection"/> to add services to.
+    /// </param>
+    ///
+    /// <param name="explicitConfiguration">
+    /// An explicitly supplied <see cref="IConfiguration"/>, or <see langword="null"/> to resolve from DI.
+    /// </param>
+    ///
+    /// <param name="configureOptions">
+    /// An optional <see langword="delegate"/> to configure <see cref="PluginLoaderOptions"/>.
+    /// </param>
+    ///
+    /// <returns>
+    /// The <see cref="IServiceCollection"/> for chaining.
+    /// </returns>
+    private static IServiceCollection AddPluginLoaderCore<TContract>(IServiceCollection services,
+        IConfiguration? explicitConfiguration, Action<PluginLoaderOptions>? configureOptions)
+    {
         // Ensure core infrastructure is registered
         services.AddPluginCore();
+
+        // Store per-contract options in a singleton holder so repeated AddPluginLoader calls
+        // compose synchronously (preserving fail-fast validation inside configureOptions)
+        PluginLoaderOptions options = GetOrCreateLoaderOptions<TContract>(services);
+        configureOptions?.Invoke(options);
 
         // Try to add the plugin type discoverer as a singleton service
         services.TryAddSingleton<IPluginTypeDiscoverer<TContract>, PluginTypeDiscoverer<TContract>>();
@@ -95,14 +159,13 @@ public static class PluginServiceCollectionExtensions
 
         if (!alreadyRegistered)
         {
-            // Construct a plugin loader options instance and apply the caller's configuration
-            // only when this contract is being registered for the first time
-            PluginLoaderOptions options = new();
-            configureOptions?.Invoke(options);
-
             // Add the contract-specific plugin loader as a singleton service
             services.AddSingleton<IPluginLoader<TContract>>(serviceProvider =>
             {
+                IConfiguration configuration = explicitConfiguration
+                    ?? serviceProvider.GetService<IConfiguration>()
+                    ?? NullConfiguration.Instance;
+
                 ILogger<PluginLoader<TContract>> logger =
                     serviceProvider.GetService<ILogger<PluginLoader<TContract>>>() switch
                     {
@@ -162,6 +225,55 @@ public static class PluginServiceCollectionExtensions
 
         // Return the service collection for chaining
         return services;
+    }
+
+    /// <summary>
+    /// Retrieves the existing per-contract <see cref="PluginLoaderOptions"/> instance from
+    /// <paramref name="services"/> or registers a new one if this is the first call for
+    /// <typeparamref name="TContract"/>.
+    /// </summary>
+    ///
+    /// <typeparam name="TContract">
+    /// The plugin contract type.
+    /// </typeparam>
+    ///
+    /// <param name="services">
+    /// The <see cref="IServiceCollection"/> holding the options holder registration.
+    /// </param>
+    ///
+    /// <returns>
+    /// The shared <see cref="PluginLoaderOptions"/> instance for <typeparamref name="TContract"/>.
+    /// </returns>
+    private static PluginLoaderOptions GetOrCreateLoaderOptions<TContract>(IServiceCollection services)
+    {
+        foreach (ServiceDescriptor service in services)
+        {
+            if (service.ServiceType == typeof(PluginLoaderOptionsHolder<TContract>) &&
+                service.ImplementationInstance is PluginLoaderOptionsHolder<TContract> existing)
+            {
+                return existing.Options;
+            }
+        }
+
+        PluginLoaderOptionsHolder<TContract> holder = new();
+        services.AddSingleton(holder);
+        return holder.Options;
+    }
+
+    /// <summary>
+    /// Holds the composed <see cref="PluginLoaderOptions"/> for a single <typeparamref name="TContract"/>
+    /// across repeated <see cref="AddPluginLoader{TContract}(IServiceCollection, Action{PluginLoaderOptions}?)"/> calls.
+    /// </summary>
+    ///
+    /// <typeparam name="TContract">
+    /// The plugin contract type.
+    /// </typeparam>
+    private sealed class PluginLoaderOptionsHolder<TContract>
+    {
+        /// <summary>
+        /// Gets the composed <see cref="PluginLoaderOptions"/> instance.
+        /// </summary>
+        public PluginLoaderOptions Options { get; } = new();
     }
 
     /// <summary>

@@ -94,15 +94,19 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
         IDisposable subscription = _pluginLoader.Subscribe(this);
         Interlocked.Exchange(ref _subscription, subscription)?.Dispose();
 
-        // Catch up on plugins that were loaded before this service started; the subscription above
-        // happens first so no plugin can be missed, and RunAsync ignores plugins it already started
+        // Subscribe before snapshotting so concurrent loads cannot be missed;
+        // duplicate observations are safe because handling is idempotent
         foreach (IPluginContext<TContract> pluginContext in _pluginLoader.Plugins)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Skip plugins that were unloaded since the snapshot was taken
-            if (_pluginLoader.Plugins.Contains(pluginContext) is false) continue;
-
+            // Skip plugins that were unloaded or reloaded since the snapshot was taken
+            if (!_pluginLoader.TryGetPlugin(pluginContext.Id, out IPluginContext<TContract>? current) ||
+                !ReferenceEquals(current, pluginContext))
+            {
+                continue;
+            }
+            
             await RunAsync(pluginContext, cancellationToken).ConfigureAwait(false);
         }
     }
@@ -165,14 +169,15 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     {
         try
         {
+            // Get the Assembly Load Context's assemblies
+            HashSet<Assembly> contextAssemblies = [.. pluginContext.Context.Assemblies];
             // Get a collection of all hosted services from the plugin context's service provider
-            List<IHostedService> hostedServices = pluginContext.Provider.GetServices<IHostedService>()
+            List<IHostedService> hostedServices = pluginContext.Provider
+                .GetServices<IHostedService>()
                 .Where(hostedService =>
                 {
                     // Get the Assembly in which the hosted service is defined
                     Assembly serviceAssembly = hostedService.GetType().Assembly;
-                    // Get the Assembly Load Context's assemblies
-                    IEnumerable<Assembly> contextAssemblies = pluginContext.Context.Assemblies;
 
                     return contextAssemblies.Contains(serviceAssembly);
                 })
@@ -207,7 +212,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
                 // Create a linked CTS from the host cancellation token
                 using CancellationTokenSource startTokenSource =
                     CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, cancellationToken);
-                
+
                 // Iterate over the collection of hosted services
                 foreach (IHostedService hostedService in hostedServices)
                 {

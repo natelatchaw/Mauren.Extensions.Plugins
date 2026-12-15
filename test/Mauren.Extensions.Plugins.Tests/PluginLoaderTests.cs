@@ -557,6 +557,51 @@ public sealed class PluginLoaderTests
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => loader.UnloadAsync("   "));
         await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => loader.ScanAsync(null!));
         await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => loader.ScanAsync(new NullFileProvider(), null!));
+        Assert.ThrowsExactly<ArgumentNullException>(() => loader.TryGetPlugin(null!, out _));
+        Assert.ThrowsExactly<ArgumentException>(() => loader.TryGetPlugin(String.Empty, out _));
+        Assert.ThrowsExactly<ArgumentException>(() => loader.TryGetPlugin("   ", out _));
+    }
+
+    [TestMethod]
+    public async Task AddPluginLoader_WithoutExplicitConfiguration_ResolvesAndComposesRepeatedCallbacks()
+    {
+        Boolean firstCallbackInvoked = false;
+        Boolean secondCallbackInvoked = false;
+
+        ServiceCollection services = new();
+        services.AddPluginLoader<ITestPlugin>(_ => firstCallbackInvoked = true);
+        services.AddPluginLoader<ITestPlugin>(_ => secondCallbackInvoked = true);
+
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        Assert.IsNotNull(loader);
+        Assert.IsTrue(firstCallbackInvoked);
+        Assert.IsTrue(secondCallbackInvoked);
+    }
+
+    [TestMethod]
+    public async Task TryGetPlugin_ReturnsLoadedContextAndFalseAfterUnloadOrForUnknownId()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin compiled = workspace.CompilePlugin(TestPluginSources.SimplePlugin, assemblyName: "TryGetPluginTest");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+        using ServiceProvider provider = CreateHostProvider();
+        IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+
+        Assert.IsFalse(loader.TryGetPlugin("missing-id", out IPluginContext<ITestPlugin>? missing));
+        Assert.IsNull(missing);
+
+        String id = await loader.LoadAsync(fileProvider.GetFileInfo(compiled.RelativePath));
+
+        Assert.IsTrue(loader.TryGetPlugin(id, out IPluginContext<ITestPlugin>? loaded));
+        Assert.AreSame(loader.Plugins.Single(), loaded);
+
+        await loader.UnloadAsync(id);
+
+        Assert.IsFalse(loader.TryGetPlugin(id, out IPluginContext<ITestPlugin>? afterUnload));
+        Assert.IsNull(afterUnload);
     }
 
     [TestMethod]

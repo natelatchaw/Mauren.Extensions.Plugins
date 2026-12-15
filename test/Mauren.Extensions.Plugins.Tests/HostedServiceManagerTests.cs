@@ -107,7 +107,7 @@ public sealed class HostedServiceManagerTests
             options.ForwardHostService<TestEventRecorder>();
             configureLoader?.Invoke(options);
         });
-        builder.Services.AddHostedServiceManager<ITestPlugin>();
+        builder.Services.AddPluginHostedServices<ITestPlugin>();
         return builder.Build();
     }
 

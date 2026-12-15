@@ -2,10 +2,10 @@
 using System.Collections.Generic;
 using Mauren.Extensions.Plugins;
 using Mauren.Extensions.Plugins.Endpoints;
-using Mauren.Extensions.Plugins.Endpoints.Internal;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 // ReSharper disable once CheckNamespace - IEndpointConventionBuilder extensions
@@ -61,8 +61,9 @@ public static class PluginEndpointRouteBuilderExtensions
             serviceProvider.GetRequiredService<PluginEndpointLifetimeTracker>();
         
         // Get the ILogger service for the PluginEndpointDataSource
-        ILogger<PluginEndpointDataSource<TContract>> logger = 
-            serviceProvider.GetRequiredService<ILogger<PluginEndpointDataSource<TContract>>>();
+        ILogger<PluginEndpointDataSource<TContract>> logger =
+            serviceProvider.GetService<ILogger<PluginEndpointDataSource<TContract>>>()
+            ?? NullLogger<PluginEndpointDataSource<TContract>>.Instance;
         // Get the IPluginLoader service
         IPluginLoader<TContract> pluginLoader =
             serviceProvider.GetRequiredService<IPluginLoader<TContract>>();
