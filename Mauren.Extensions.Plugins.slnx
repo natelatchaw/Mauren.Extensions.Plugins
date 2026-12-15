@@ -11,7 +11,7 @@
     <File Path="ROADMAP.md" />
   </Folder>
   <Project Path="src/Mauren.Extensions.Plugins.Abstractions/Mauren.Extensions.Plugins.Abstractions.csproj" />
-  <Project Path="src/Mauren.Extensions.Plugins.Endpoints/Mauren.Extensions.Plugins.Endpoints.csproj" />
+  <Project Path="src/Mauren.Extensions.Plugins.AspNetCore/Mauren.Extensions.Plugins.AspNetCore.csproj" />
   <Project Path="src/Mauren.Extensions.Plugins.Hosting/Mauren.Extensions.Plugins.Hosting.csproj" />
   <Project Path="src/Mauren.Extensions.Plugins/Mauren.Extensions.Plugins.csproj" />
   <Project Path="test/Mauren.Extensions.Plugins.Tests/Mauren.Extensions.Plugins.Tests.csproj" />

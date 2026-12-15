@@ -41,4 +41,4 @@ public class Startup
 
 - `Mauren.Extensions.Plugins.Abstractions`: the contracts this package depends on.
 - `Mauren.Extensions.Plugins`: the default loader implementation.
-- `Mauren.Extensions.Plugins.Endpoints`: exposes plugin ASP.NET Core HTTP endpoints and routable Razor components.
+- `Mauren.Extensions.Plugins.AspNetCore`: exposes plugin ASP.NET Core HTTP endpoints and routable Razor components.

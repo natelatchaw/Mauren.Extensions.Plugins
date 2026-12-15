@@ -21,7 +21,7 @@
 | [Mauren.Extensions.Plugins.Abstractions](src/Mauren.Extensions.Plugins.Abstractions/README.md) | Core contracts, plugin context, and async lifecycle interfaces. |
 | [Mauren.Extensions.Plugins](src/Mauren.Extensions.Plugins/README.md) | Default plugin loader, pluggable `AssemblyLoadContext` factories (direct, in-memory, shadow-copy), type discoverer, and child DI container engine. |
 | [Mauren.Extensions.Plugins.Hosting](src/Mauren.Extensions.Plugins.Hosting/README.md) | Generic Host integration for orchestrating plugin `IHostedService` instances. |
-| [Mauren.Extensions.Plugins.Endpoints](src/Mauren.Extensions.Plugins.Endpoints/README.md) | ASP.NET Core integration for dynamic plugin HTTP endpoints, conventions, and Blazor Razor components. |
+| [Mauren.Extensions.Plugins.AspNetCore](src/Mauren.Extensions.Plugins.AspNetCore/README.md) | ASP.NET Core integration for dynamic plugin HTTP endpoints, conventions, and Blazor Razor components. |
 
 ## Quick Start
 
@@ -123,4 +123,4 @@ See the [Architecture & Concurrency Guide](docs/architecture.md) for the high-le
 - [Mauren.Extensions.Plugins.Abstractions](src/Mauren.Extensions.Plugins.Abstractions/README.md)
 - [Mauren.Extensions.Plugins](src/Mauren.Extensions.Plugins/README.md)
 - [Mauren.Extensions.Plugins.Hosting](src/Mauren.Extensions.Plugins.Hosting/README.md)
-- [Mauren.Extensions.Plugins.Endpoints](src/Mauren.Extensions.Plugins.Endpoints/README.md)
+- [Mauren.Extensions.Plugins.AspNetCore](src/Mauren.Extensions.Plugins.AspNetCore/README.md)

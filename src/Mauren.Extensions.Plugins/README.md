@@ -200,4 +200,4 @@ public class Startup(IConfiguration configuration)
 
 - `Mauren.Extensions.Plugins.Abstractions`: the contracts this package implements.
 - `Mauren.Extensions.Plugins.Hosting`: runs plugin `IHostedService`s.
-- `Mauren.Extensions.Plugins.Endpoints`: exposes plugin ASP.NET Core HTTP endpoints and routable Razor components.
+- `Mauren.Extensions.Plugins.AspNetCore`: exposes plugin ASP.NET Core HTTP endpoints and routable Razor components.

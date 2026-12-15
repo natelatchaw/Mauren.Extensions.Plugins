@@ -1,4 +1,4 @@
-﻿<Project Sdk="MSTest.Sdk">
+<Project Sdk="MSTest.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
@@ -23,7 +23,7 @@
     <ProjectReference Include="..\..\src\Mauren.Extensions.Plugins.Abstractions\Mauren.Extensions.Plugins.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Mauren.Extensions.Plugins\Mauren.Extensions.Plugins.csproj" />
     <ProjectReference Include="..\..\src\Mauren.Extensions.Plugins.Hosting\Mauren.Extensions.Plugins.Hosting.csproj" />
-    <ProjectReference Include="..\..\src\Mauren.Extensions.Plugins.Endpoints\Mauren.Extensions.Plugins.Endpoints.csproj" />
+    <ProjectReference Include="..\..\src\Mauren.Extensions.Plugins.AspNetCore\Mauren.Extensions.Plugins.AspNetCore.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,4 +1,4 @@
-﻿using Mauren.Extensions.Plugins.Endpoints;
+using Mauren.Extensions.Plugins.AspNetCore;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
