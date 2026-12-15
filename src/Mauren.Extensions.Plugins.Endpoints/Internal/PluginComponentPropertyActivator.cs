@@ -69,14 +69,10 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
     /// </param>
     public static void Register(IServiceCollection services)
     {
-        // Avoid double-wrapping when AddPluginEndpoints is called for multiple contracts
-        if (services.Any(IsPluginActivatorDescriptor))
-        {
-            return;
-        }
-
         ServiceDescriptor? existing = services
+            .Where(serviceDescriptor => !serviceDescriptor.IsKeyedService)
             .LastOrDefault(serviceDescriptor => serviceDescriptor.ServiceType == typeof(IComponentPropertyActivator));
+        
         if (existing is null)
         {
             services.AddSingleton<IComponentPropertyActivator>(serviceProvider =>
@@ -86,17 +82,52 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
             });
             return;
         }
+        
+        // Avoid double-wrapping when PluginComponentPropertyActivator is already the active (last) registration
+        if (IsPluginActivatorDescriptor(existing))
+        {
+            return;
+        }
 
         services.Remove(existing);
 
-        ServiceDescriptor serviceDescriptor = new ServiceDescriptor(typeof(IComponentPropertyActivator),
-            serviceProvider =>
-            {
-                PluginComponentRegistry registry = serviceProvider.GetRequiredService<PluginComponentRegistry>();
-                IComponentPropertyActivator propertyActivator = ResolveExisting(serviceProvider, existing);
-                return new PluginComponentPropertyActivator(registry, propertyActivator);
-            }, existing.Lifetime);
+        ServiceDescriptor serviceDescriptor = new(typeof(IComponentPropertyActivator), serviceProvider =>
+        {
+            PluginComponentRegistry registry = serviceProvider.GetRequiredService<PluginComponentRegistry>();
+            IComponentPropertyActivator propertyActivator = ResolveExisting(serviceProvider, existing);
+            return new PluginComponentPropertyActivator(registry, propertyActivator);
+        }, existing.Lifetime);
         services.Add(serviceDescriptor);
+    }
+
+    /// <summary>
+    /// Validates that <see cref="PluginComponentPropertyActivator"/> is the active
+    /// <see cref="IComponentPropertyActivator"/> registration in <paramref name="serviceProvider"/>.
+    /// </summary>
+    ///
+    /// <param name="serviceProvider">
+    /// The host application's <see cref="IServiceProvider"/>.
+    /// </param>
+    ///
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <see cref="IComponentPropertyActivator"/> is missing or was overwritten by
+    /// another registration after plugin endpoint/component services were added.
+    /// </exception>
+    public static void EnsureActive(IServiceProvider serviceProvider)
+    {
+        ArgumentNullException.ThrowIfNull(serviceProvider);
+        
+        IComponentPropertyActivator? activator = serviceProvider.GetService<IComponentPropertyActivator>();
+        if (activator is PluginComponentPropertyActivator)
+        {
+            return;
+        }
+        
+        throw new InvalidOperationException(
+            "Plugin component property injection is not active because IComponentPropertyActivator " +
+            "was overwritten or removed after plugin services were registered. " +
+            "Register custom IComponentPropertyActivator services before calling AddPluginEndpoints() or " +
+            "AddPluginRazorComponents(), or call services.EnsurePluginComponentPropertyActivator() afterwards.");
     }
 
     /// <inheritdoc/>
@@ -234,12 +265,19 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
     private static Action<IServiceProvider, IComponent> CreateDefaultActivator(Type componentType)
     {
         List<InjectableProperty> properties = [];
-        HashSet<String> seenOverridableNames = new(StringComparer.Ordinal);
+        HashSet<MethodInfo> seenSetterSlots = new();
 
-        for (Type? current = componentType; current is not null && current != typeof(Object); current = current.BaseType)
+        for (Type? currentType = componentType;
+             currentType is not null && currentType != typeof(Object);
+             currentType = currentType.BaseType)
         {
-            foreach (PropertyInfo property in current.GetProperties(PropertyBindingFlags))
+            foreach (PropertyInfo property in currentType.GetProperties(PropertyBindingFlags))
             {
+                if (property.GetIndexParameters().Length != 0)
+                {
+                    continue;
+                }
+
                 InjectAttribute? injectAttribute = property.GetCustomAttribute<InjectAttribute>(inherit: false);
                 if (injectAttribute is null)
                 {
@@ -251,13 +289,13 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
                 {
                     continue;
                 }
-
-                // Skip base-class virtual/override properties already handled by a derived declaration
-                if (setter.IsPrivate is false && seenOverridableNames.Add(property.Name) is false)
+                
+                // Deduplicate true virtual/override slots while keeping 'new' hidden base properties
+                if (!setter.IsPrivate && !seenSetterSlots.Add(setter.GetBaseDefinition()))
                 {
                     continue;
                 }
-
+                
                 properties.Add(new InjectableProperty(property, injectAttribute.Key));
             }
         }
@@ -267,7 +305,7 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
             return static (_, _) => { };
         }
 
-        InjectableProperty[] captured = properties.ToArray();
+        InjectableProperty[] captured = [.. properties];
 
         return (IServiceProvider serviceProvider, IComponent component) =>
         {
@@ -276,9 +314,10 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
                 Object? value = ResolvePropertyService(serviceProvider, injectable);
                 if (value is null)
                 {
+                    String keyDetail = injectable.Key is null ? String.Empty : $" and key '{injectable.Key}'";
                     throw new InvalidOperationException(
                         $"Cannot provide a value for property '{injectable.Property.Name}' on type '{componentType.FullName}'. " +
-                        $"There is no registered service of type '{injectable.Property.PropertyType}'.");
+                        $"There is no registered service of type '{injectable.Property.PropertyType}'{keyDetail}.");
                 }
 
                 injectable.Property.SetValue(component, value);

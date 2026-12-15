@@ -1081,6 +1081,224 @@ public sealed class PluginRazorComponentsTests
         }
     }
 
+    [TestMethod]
+    public async Task PropertyActivator_PopulatesBothBaseAndDerivedNewInjectProperties()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
+        builder.Services.AddSingleton(new BaseInjectDependency("from-base"));
+        builder.Services.AddSingleton(new DerivedInjectDependency("from-derived"));
+
+        WebApplication app = builder.Build();
+        await using (app)
+        {
+            IComponentPropertyActivator activator = app.Services.GetRequiredService<IComponentPropertyActivator>();
+            HiddenPropertyDerivedComponent component = new();
+
+            activator.GetActivator(typeof(HiddenPropertyDerivedComponent)).Invoke(app.Services, component);
+
+            Assert.AreEqual("from-base", component.BaseDependency.Value);
+            Assert.AreEqual("from-derived", component.Dependency.Value);
+        }
+    }
+
+    [TestMethod]
+    public async Task PropertyActivator_DeduplicatesOverriddenInjectProperty()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
+        builder.Services.AddSingleton(new BaseInjectDependency("override-value"));
+
+        WebApplication app = builder.Build();
+        await using (app)
+        {
+            IComponentPropertyActivator activator = app.Services.GetRequiredService<IComponentPropertyActivator>();
+            OverriddenPropertyDerivedComponent component = new();
+
+            activator.GetActivator(typeof(OverriddenPropertyDerivedComponent)).Invoke(app.Services, component);
+
+            Assert.AreEqual(1, component.DerivedSetCount);
+            Assert.AreEqual(0, component.BaseSetCount);
+            Assert.AreEqual("override-value", component.Dependency.Value);
+        }
+    }
+
+    [TestMethod]
+    public async Task PropertyActivator_MissingKeyedInjectProperty_IncludesKeyInExceptionMessage()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
+
+        WebApplication app = builder.Build();
+        await using (app)
+        {
+            IComponentPropertyActivator activator = app.Services.GetRequiredService<IComponentPropertyActivator>();
+            KeyedPropertyComponent component = new();
+
+            InvalidOperationException exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                activator.GetActivator(typeof(KeyedPropertyComponent)).Invoke(app.Services, component));
+
+            StringAssert.Contains(exception.Message, "Dependency");
+            StringAssert.Contains(exception.Message, typeof(KeyedPropertyComponent).FullName!);
+            StringAssert.Contains(exception.Message, typeof(BaseInjectDependency).ToString());
+            StringAssert.Contains(exception.Message, "'missing-key'");
+        }
+    }
+
+    [TestMethod]
+    public async Task AddPluginRazorComponents_LeavesKeyedComponentPropertyActivatorUntouched()
+    {
+        RecordingComponentPropertyActivator keyedActivator = new();
+
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddKeyedSingleton<IComponentPropertyActivator>("custom-key", keyedActivator);
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
+
+        WebApplication app = builder.Build();
+        await using (app)
+        {
+            IComponentPropertyActivator resolvedKeyed =
+                app.Services.GetRequiredKeyedService<IComponentPropertyActivator>("custom-key");
+            Assert.AreSame(keyedActivator, resolvedKeyed);
+        }
+    }
+
+    [TestMethod]
+    public async Task MapPluginRazorComponents_ThrowsWhenPropertyActivatorOverwritten()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddRazorComponents();
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
+        builder.Services.AddSingleton<IComponentPropertyActivator>(new RecordingComponentPropertyActivator());
+
+        WebApplication app = builder.Build();
+        await using (app)
+        {
+            InvalidOperationException exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                app.MapPluginRazorComponents<ITestPlugin, TestRouterApp>());
+
+            StringAssert.Contains(exception.Message, "EnsurePluginComponentPropertyActivator");
+        }
+    }
+
+    [TestMethod]
+    public async Task MapPluginEndpoints_ThrowsWhenPropertyActivatorOverwritten()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginEndpoints<ITestPlugin>();
+        builder.Services.AddSingleton<IComponentPropertyActivator>(new RecordingComponentPropertyActivator());
+
+        WebApplication app = builder.Build();
+        await using (app)
+        {
+            InvalidOperationException exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                app.MapPluginEndpoints<ITestPlugin>());
+
+            StringAssert.Contains(exception.Message, "EnsurePluginComponentPropertyActivator");
+        }
+    }
+
+    [TestMethod]
+    public async Task EnsurePluginComponentPropertyActivator_WrapsActivatorRegisteredAfterAddPluginRazorComponents()
+    {
+        RecordingComponentPropertyActivator customActivator = new();
+
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddLogging();
+        builder.Services.AddRazorComponents();
+        builder.Services.AddPluginLoader<ITestPlugin>(builder.Configuration);
+        builder.Services.AddPluginRazorComponents<ITestPlugin>();
+        builder.Services.AddSingleton<IComponentPropertyActivator>(customActivator);
+        builder.Services.EnsurePluginComponentPropertyActivator();
+        builder.Services.EnsurePluginComponentPropertyActivator();
+        builder.Services.AddSingleton(new BaseInjectDependency("wrapped-value"));
+
+        WebApplication app = builder.Build();
+        await using (app)
+        {
+            app.MapPluginRazorComponents<ITestPlugin, TestRouterApp>();
+
+            IComponentPropertyActivator activator = app.Services.GetRequiredService<IComponentPropertyActivator>();
+            OverriddenPropertyBaseComponent component = new();
+            activator.GetActivator(typeof(OverriddenPropertyBaseComponent)).Invoke(app.Services, component);
+
+            Assert.AreEqual(1, customActivator.InvocationCount);
+            Assert.AreEqual("wrapped-value", component.Dependency.Value);
+        }
+    }
+
+    private sealed record BaseInjectDependency(String Value);
+
+    private sealed record DerivedInjectDependency(String Value);
+
+    private class HiddenPropertyBaseComponent : ComponentBase
+    {
+        [Inject]
+        public BaseInjectDependency Dependency { get; set; } = null!;
+
+        public BaseInjectDependency BaseDependency => Dependency;
+    }
+
+    private sealed class HiddenPropertyDerivedComponent : HiddenPropertyBaseComponent
+    {
+        [Inject]
+        public new DerivedInjectDependency Dependency { get; set; } = null!;
+    }
+
+    private class OverriddenPropertyBaseComponent : ComponentBase
+    {
+        private BaseInjectDependency _dependency = null!;
+
+        public Int32 BaseSetCount { get; private set; }
+
+        [Inject]
+        public virtual BaseInjectDependency Dependency
+        {
+            get => _dependency;
+            set
+            {
+                BaseSetCount++;
+                _dependency = value;
+            }
+        }
+    }
+
+    private sealed class OverriddenPropertyDerivedComponent : OverriddenPropertyBaseComponent
+    {
+        private BaseInjectDependency _derivedDependency = null!;
+
+        public Int32 DerivedSetCount { get; private set; }
+
+        [Inject]
+        public override BaseInjectDependency Dependency
+        {
+            get => _derivedDependency;
+            set
+            {
+                DerivedSetCount++;
+                _derivedDependency = value;
+            }
+        }
+    }
+
+    private sealed class KeyedPropertyComponent : ComponentBase
+    {
+        [Inject(Key = "missing-key")]
+        public BaseInjectDependency Dependency { get; set; } = null!;
+    }
+
     private sealed class RecordingComponentPropertyActivator : IComponentPropertyActivator
     {
         public Int32 InvocationCount { get; private set; }

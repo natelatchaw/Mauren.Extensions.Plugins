@@ -161,6 +161,8 @@ In addition to per-request scoping on plugin HTTP endpoints, `@inject` property 
 - **Host-rendered plugin child components (widgets):** Non-routable plugin components rendered inside host pages (for example, via `<DynamicComponent>`) automatically resolve their `@inject` properties from a composite host/plugin scope tied to the host's request or circuit scope.
 - **Cross-plugin child components:** A plugin page rendering a child component from another plugin resolves each component's services from its own plugin container (with host-first fallback).
 
+> **Note:** If you register a custom non-keyed `IComponentPropertyActivator`, register it **before** calling `AddPluginEndpoints<TContract>()` or `AddPluginRazorComponents<TContract>()`. If a custom activator is registered **afterward**, call `services.EnsurePluginComponentPropertyActivator()` to re-wrap it; otherwise `MapPluginEndpoints<TContract>()` and `MapPluginRazorComponents<TContract, TRootComponent>()` fail fast with an `InvalidOperationException`. Keyed `IComponentPropertyActivator` registrations are left untouched.
+
 ## Request service scoping
 
 Each request routed to a plugin endpoint (Minimal API or Razor component) creates a per-request `AsyncServiceScope` from the plugin's `IServiceProvider` and sets `HttpContext.RequestServices` to a composite service provider for the duration of the request:
@@ -218,6 +220,7 @@ builder.Services.AddPluginEndpoints<IMyPlugin>(options =>
 | `AddPluginEndpoints<TContract>(configureOptions)` | `IServiceCollection` | Registers dynamic Minimal API endpoint services and named `PluginEndpointOptions` for `TContract` plugins (`EndpointRegistrationStrategy` defaults to the built-in `Startup` convention; `UnloadDrainTimeout` defaults to 5s). |
 | `MapPluginEndpoints<TContract>()` | `IEndpointRouteBuilder` | Attaches a dedicated `TContract` Minimal API endpoint data source (with isolated conventions and host-shutdown disposal tracking) and returns a `PluginEndpointConventionBuilder`. |
 | `AddPluginRazorComponents<TContract>()` | `IServiceCollection` | Registers `IPluginComponentAssemblies` for `<Router AdditionalAssemblies>`, composite host/plugin `@inject` scoping (SSR, Interactive Server circuits, and child widgets), and plugin unload scope eviction. |
+| `EnsurePluginComponentPropertyActivator()` | `IServiceCollection` | Re-applies plugin component property activation so it decorates the last registered non-keyed `IComponentPropertyActivator` (idempotent when already active). |
 | `MapPluginRazorComponents<TContract, TRootComponent>(configure)` | `IEndpointRouteBuilder` | Dynamically maps routable (`@page`) plugin Razor components inside `TRootComponent` and returns a `PluginRazorComponentsEndpointConventionBuilder` (supporting `.AddInteractiveServerRenderMode()`, `MapGroup`, and standard endpoint conventions). |
 
 ## Related packages

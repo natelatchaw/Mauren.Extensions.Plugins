@@ -48,7 +48,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
    - [x] `CONC-04`
 3. [ ] **Day 3 — Blazor / Endpoints Scoping, Performance & Structure:**
    - [x] `BUG-05`
-   - [ ] `BUG-07`
+   - [x] `BUG-07`
    - [ ] `PERF-01`
    - [ ] `PERF-02`
    - [ ] `PERF-03`
@@ -80,7 +80,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 | `BUG-04` | **P1** | [x] | `Plugins` | `ScanAsync` swallows `OperationCanceledException`; missing null/existence guards; virtual `GetPluginId` collisions |
 | `BUG-05` | **P1** | [x] | `Endpoints` | `CompositeServiceProvider` breaks `IServiceScopeFactory` inside plugins and hides plugin `IEnumerable<T>` items |
 | `BUG-06` | **P1** | [x] | `Plugins` | `PluginLoadContextBase` unconditionally shares any host-loaded assembly and misses lazily loaded contracts |
-| `BUG-07` | **P1** | [ ] | `Endpoints` | `PluginComponentPropertyActivator` registration-order fragility and Blazor default parity gaps |
+| `BUG-07` | **P1** | [x] | `Endpoints` | `PluginComponentPropertyActivator` registration-order fragility and Blazor default parity gaps |
 | `BUG-08` | **P2** | [ ] | `Plugins` | `ShadowCopyPluginLoadContextFactory` missing disposed guard, symlink cycle guard, and crash-orphan cleanup |
 | `BUG-09` | **P2** | [x] | CI / Packaging | GitHub Actions passes `RepositoryUrl` on `pack --no-build` (breaking SourceLink) + missing license metadata |
 | `CONC-01` | **P1** | [x] | `Endpoints` | `PluginEndpointDataSource` missing `_disposed` guard + in-flight HTTP request race during plugin unload |
@@ -240,7 +240,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 
 ---
 
-### [ ] `BUG-07` (`P1`) — `PluginComponentPropertyActivator` Registration-Order Fragility & Blazor Parity
+### [x] `BUG-07` (`P1`) — `PluginComponentPropertyActivator` Registration-Order Fragility & Blazor Parity
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Endpoints/Internal/PluginComponentPropertyActivator.cs` (lines 70–100, 234–287)
 - **Problem / Current Behavior:**
@@ -254,6 +254,9 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
 - **Acceptance Criteria:**
   - Base-class `[Inject]` property hidden by a derived `new` `[Inject]` property of a different type populates both properties properly.
   - Behavior is verified against Blazor's built-in property injection semantics.
+- **Decisions Recorded:**
+  - Chose Option B: kept `Register` idempotent against the *last* non-keyed `IComponentPropertyActivator` descriptor (ignoring keyed descriptors), exposed `IServiceCollection.EnsurePluginComponentPropertyActivator()` to re-wrap later custom registrations, and added `EnsureActive(serviceProvider)` fail-fast validation in both `MapPluginEndpoints` and `MapPluginRazorComponents`.
+  - Deduplicated overridden setters via `MethodInfo.GetBaseDefinition()` while preserving `new` hidden base properties, skipped indexers, and included keyed service keys in missing-service exception messages.
 
 ---
 
@@ -638,6 +641,7 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
   - `BUG-04`: `CancellationToken` canceled mid-`ScanAsync` propagates `OperationCanceledException`; two virtual `IFileProvider` plugins with same filename in different subdirectories do not collide.
   - `BUG-05`: Resolving `IServiceScopeFactory` inside a plugin endpoint/component creates a scope that resolves plugin services.
   - `BUG-06`: Host/plugin dependency version isolation and lazy-loaded contract type identity.
+  - `BUG-07` (parity test): Compare `PluginComponentPropertyActivator`'s fallback `_inner is null` path against Blazor's built-in `DefaultComponentPropertyActivator` (via a host component render / `TestServer`) across normal, `virtual`/`override`, `new`, `private set`, keyed, and missing-service `[Inject]` properties to catch future .NET TFM behavior drift.
   - `BUG-08`: `ShadowCopyPluginLoadContextFactory` with `CopySubdirectories = false`, failed load directory cleanup, and `Load()` after `Dispose()` throwing `ObjectDisposedException`.
   - `CONC-02`: Calling `MapPluginEndpoints<TContract>()` without `AddPluginEndpoints<TContract>()`, and calling it twice under different `MapGroup`s.
 

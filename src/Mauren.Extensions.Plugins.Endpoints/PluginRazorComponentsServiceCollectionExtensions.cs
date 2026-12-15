@@ -79,4 +79,34 @@ public static class PluginRazorComponentsServiceCollectionExtensions
 
         return services;
     }
+    
+    /// <summary>
+    /// Re-applies plugin component property activation so it decorates the last registered
+    /// non-keyed <see cref="Microsoft.AspNetCore.Components.IComponentPropertyActivator"/>
+    /// in <paramref name="services"/>.
+    /// </summary>
+    ///
+    /// <param name="services">
+    /// The <see cref="IServiceCollection"/> to update.
+    /// </param>
+    ///
+    /// <returns>
+    /// The <see cref="IServiceCollection"/> for chaining.
+    /// </returns>
+    ///
+    /// <remarks>
+    /// Call this after any third-party or custom registration of
+    /// <see cref="Microsoft.AspNetCore.Components.IComponentPropertyActivator"/> that runs after
+    /// <see cref="AddPluginRazorComponents{TContract}"/> or <c>AddPluginEndpoints&lt;TContract&gt;</c>.
+    /// Calling this method is idempotent when plugin property activation is already the last
+    /// non-keyed registration.
+    /// </remarks>
+    public static IServiceCollection EnsurePluginComponentPropertyActivator(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        PluginComponentPropertyActivator.Register(services);
+        
+        return services;
+    }
 }

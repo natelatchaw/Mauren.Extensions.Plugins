@@ -48,7 +48,9 @@ public static class PluginRazorComponentsEndpointRouteBuilderExtensions
     ///
     /// <exception cref="InvalidOperationException">
     /// Thrown when <c>IServiceCollection.AddPluginRazorComponents&lt;TContract&gt;()</c> has not been called
-    /// during service registration.
+    /// during service registration, or when
+    /// <see cref="IComponentPropertyActivator"/> was overwritten or removed after plugin services were
+    /// registered.
     /// </exception>
     public static PluginRazorComponentsEndpointConventionBuilder MapPluginRazorComponents<TContract, TRootComponent>(
         this IEndpointRouteBuilder endpoints,
@@ -66,6 +68,8 @@ public static class PluginRazorComponentsEndpointRouteBuilderExtensions
                 $"Please add all the required services by calling 'IServiceCollection.AddPluginRazorComponents<{typeof(TContract).Name}>()' " +
                 "in the application startup code.");
         }
+        // Validate that PluginComponentPropertyActivator is active
+        PluginComponentPropertyActivator.EnsureActive(serviceProvider);
         // Get the singleton PluginEndpointLifetimeTracker
         PluginEndpointLifetimeTracker lifetimeTracker =
             serviceProvider.GetRequiredService<PluginEndpointLifetimeTracker>();

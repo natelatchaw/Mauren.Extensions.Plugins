@@ -37,7 +37,9 @@ public static class PluginEndpointRouteBuilderExtensions
     ///
     /// <exception cref="InvalidOperationException">
     /// Thrown when <c>IServiceCollection.AddPluginEndpoints&lt;TContract&gt;()</c> has not been called
-    /// during service registration.
+    /// during service registration, or when
+    /// <see cref="Microsoft.AspNetCore.Components.IComponentPropertyActivator"/> was overwritten or removed
+    /// after plugin services were registered.
     /// </exception>
     public static PluginEndpointConventionBuilder MapPluginEndpoints<TContract>(this IEndpointRouteBuilder endpoints)
     {
@@ -52,6 +54,8 @@ public static class PluginEndpointRouteBuilderExtensions
                 $"Please add all the required services by calling 'IServiceCollection.AddPluginEndpoints<{typeof(TContract).Name}>()' " +
                 "in the application startup code.");
         }
+        // Validate that PluginComponentPropertyActivator is active
+        PluginComponentPropertyActivator.EnsureActive(serviceProvider);
         // Get the singleton PluginEndpointLifetimeTracker
         PluginEndpointLifetimeTracker lifetimeTracker =
             serviceProvider.GetRequiredService<PluginEndpointLifetimeTracker>();
