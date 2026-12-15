@@ -55,11 +55,11 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
    - [x] `ARCH-01`
    - [x] `ARCH-02`
    - [x] `ARCH-03`
-4. [ ] **Day 4 — Contract Evolution & Step 3 Prep:**
+4. [x] **Day 4 — Contract Evolution & Step 3 Prep:**
    - [x] `ARCH-04` (decision)
    - [x] `ARCH-05`
    - [x] `ARCH-06`
-   - [ ] `TEST-01`
+   - [x] `TEST-01`
 5. [ ] **Day 5 — Feature Delivery & Hardening:**
    - [ ] `FEAT-01` (Step 3: Dynamic Static Assets & Scoped CSS)
    - [ ] `BUG-08`
@@ -104,7 +104,7 @@ flowchart TD
         ARCH04["ARCH-04 (done): Package boundary decision"]:::done
         ARCH05["ARCH-05 (done): Enrich IPluginContext & lifecycle"]:::done
         ARCH06["ARCH-06 (done): Public XML doc cleanup"]:::done
-        TEST01["TEST-01: TestServer E2E routing"]:::todo
+        TEST01["TEST-01 (done): TestServer E2E routing"]:::done
         TEST04["TEST-04: Split Razor test suite"]:::todo
     end
 
@@ -204,7 +204,7 @@ flowchart TD
 | `FEAT-02` | **P2** | [ ] | `Endpoints` | **Step 4 (Optional) — Plugin-Defined Authorization Policies & Handlers** (collectible-safe dynamic auth) |
 | `FEAT-03` | **P3** | [ ] | `Plugins` / `Hosting` | Optional debounced hot-reload file watcher (`IFileProvider.Watch`) |
 | `FEAT-04` | **P3** | [ ] | All Packages | Observability: `System.Diagnostics.Metrics` counters and `ActivitySource` tracing spans |
-| `TEST-01` | **P1** | [ ] | `Test` | End-to-end ASP.NET Core routing tests (`TestServer`) covering `EndpointRoutingMiddleware`, 404 on unload, auth, groups |
+| `TEST-01` | **P1** | [x] | `Test` | End-to-end ASP.NET Core routing tests (`TestServer`) covering `EndpointRoutingMiddleware`, 404 on unload, auth, groups |
 | `TEST-02` | **P1** | [ ] | `Test` | Regression tests covering `BUG-01`–`BUG-08` and cancellation/error edge cases |
 | `TEST-03` | **P2** | [ ] | `Test` | Collectible-ALC `WeakReference` GC tests across `HostedServiceManager`, `Endpoints`, `RazorComponents`, and `ShadowCopy` |
 | `TEST-04` | **P2** | [ ] | `Test` | Split `PluginRazorComponentsTests.cs` (1,125 lines) and extract shared test harness builders |
@@ -734,7 +734,7 @@ flowchart TD
 
 ## 6. Testing & Verification Gaps
 
-### [ ] `TEST-01` (`P1`) — True End-to-End ASP.NET Core Routing Integration Tests (`TestServer`)
+### [x] `TEST-01` (`P1`) — True End-to-End ASP.NET Core Routing Integration Tests (`TestServer`)
 - **Files & Symbols:**
   - `test/Mauren.Extensions.Plugins.Tests/PluginEndpointsTests.cs`
   - `test/Mauren.Extensions.Plugins.Tests/PluginRazorComponentsTests.cs`

@@ -375,30 +375,47 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
 
         IEnumerable<Task> stopHostedServiceTasks = hostedServices.Select(async hostedService =>
         {
+            // Bound shutdown to the configured host ShutdownTimeout and caller cancellation token
+            using CancellationTokenSource timeoutSource = new(_shutdownTimeout);
+            using CancellationTokenSource linkedSource =
+                CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+
+            // Execute each lifecycle phase independently so a failing StoppingAsync never skips StopAsync
+            if (hostedService is IHostedLifecycleService stoppingLifecycleService)
+            {
+                try
+                {
+                    await stoppingLifecycleService.StoppingAsync(linkedSource.Token).ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    if (_logger.IsEnabled(LogLevel.Error))
+                        _logger.Log(LogLevel.Error, exception, "Plugin hosted service '{serviceType}' in plugin '{pluginId}' failed during StoppingAsync.", hostedService.GetType(), pluginId);
+                }
+            }
+
             try
             {
-                // Bound shutdown to the configured host ShutdownTimeout and caller cancellation token
-                using CancellationTokenSource timeoutSource = new(_shutdownTimeout);
-                using CancellationTokenSource linkedSource =
-                    CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
-
-                if (hostedService is IHostedLifecycleService lifecycleService)
-                {
-                    await lifecycleService.StoppingAsync(linkedSource.Token).ConfigureAwait(false);
-                }
-
                 // Stop the hosted service
                 await hostedService.StopAsync(linkedSource.Token).ConfigureAwait(false);
-
-                if (hostedService is IHostedLifecycleService stoppedLifecycleService)
-                {
-                    await stoppedLifecycleService.StoppedAsync(linkedSource.Token).ConfigureAwait(false);
-                }
             }
             catch (Exception exception)
             {
                 if (_logger.IsEnabled(LogLevel.Error))
                     _logger.Log(LogLevel.Error, exception, "Plugin hosted service '{serviceType}' in plugin '{pluginId}' failed to stop.", hostedService.GetType(), pluginId);
+            }
+
+            if (hostedService is IHostedLifecycleService stoppedLifecycleService)
+            {
+                try
+                {
+                    await stoppedLifecycleService.StoppedAsync(linkedSource.Token).ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    if (_logger.IsEnabled(LogLevel.Error))
+                        _logger.Log(LogLevel.Error, exception, "Plugin hosted service '{serviceType}' in plugin '{pluginId}' failed during StoppedAsync.", hostedService.GetType(), pluginId);
+                }
             }
         });
 

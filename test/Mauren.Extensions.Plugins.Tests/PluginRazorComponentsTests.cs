@@ -1313,9 +1313,10 @@ public sealed class PluginRazorComponentsTests
                 activator,
                 fileProvider.GetFileInfo(compiled.RelativePath));
 
-            for (Int32 i = 0; i < 10 && alcWeakRef.IsAlive; i++)
+            for (Int32 i = 0; i < 20 && alcWeakRef.IsAlive; i++)
             {
-                GC.Collect();
+                await Task.Yield();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
                 GC.WaitForPendingFinalizers();
             }
 

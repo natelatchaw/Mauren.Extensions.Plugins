@@ -386,16 +386,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-
-            foreach (String id in _registry.Keys.ToArray())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (_registry.TryRemove(id, out IPluginContext<TContract>? pluginContext))
-                {
-                    await TearDownAsync(pluginContext, cancellationToken).ConfigureAwait(false);
-                }
-            }
+            await TearDownAllLockedAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -414,13 +405,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            foreach (String id in _registry.Keys.ToArray())
-            {
-                if (_registry.TryRemove(id, out IPluginContext<TContract>? pluginContext))
-                {
-                    await TearDownAsync(pluginContext, CancellationToken.None).ConfigureAwait(false);
-                }
-            }
+            await TearDownAllLockedAsync(CancellationToken.None).ConfigureAwait(false);
 
             if (_ownsLoadContextFactory)
             {
@@ -686,6 +671,31 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
             return logicalId;
 
         return file.Name;
+    }
+
+    /// <summary>
+    /// Removes and tears down all currently registered plugin contexts. Must be called while
+    /// holding <see cref="_gate"/>.
+    /// </summary>
+    ///
+    /// <param name="cancellationToken">
+    /// A token passed on to teardown handlers and checked between plugins.
+    /// </param>
+    ///
+    /// <returns>
+    /// A <see cref="Task"/> that represents the asynchronous tear-down operation across all plugins.
+    /// </returns>
+    private async Task TearDownAllLockedAsync(CancellationToken cancellationToken)
+    {
+        foreach (String id in _registry.Keys.ToArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (_registry.TryRemove(id, out IPluginContext<TContract>? pluginContext))
+            {
+                await TearDownAsync(pluginContext, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>

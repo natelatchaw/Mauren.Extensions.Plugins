@@ -38,31 +38,10 @@ public static class PluginEndpointServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        String optionsName = PluginEndpointDataSource<TContract>.OptionsName;
-        OptionsBuilder<PluginEndpointOptions> optionsBuilder = services.AddOptions<PluginEndpointOptions>(optionsName);
-        if (configureOptions is not null)
-        {
-            // Apply the caller's action to the plugin endpoint options instance
-            optionsBuilder.Configure(configureOptions);
-        }
-        
-        // Register the PluginComponentRegistry service
-        services.TryAddSingleton<PluginComponentRegistry>();
-        // Register IPluginComponentAssemblies to return the singleton PluginComponentRegistry service
-        services.TryAddSingleton<IPluginComponentAssemblies>(serviceProvider =>
-            serviceProvider.GetRequiredService<PluginComponentRegistry>());
-        // Register the PluginComponentScopeCache
-        services.TryAddScoped<PluginComponentScopeCache>();
-        // Register a new PluginComponentSource service for the provided TContract
-        services.TryAddEnumerable(
-            ServiceDescriptor.Singleton<IPluginComponentSource, PluginComponentSource<TContract>>());
+        PluginServiceRegistration.AddSharedServices<TContract>(services, configureOptions);
 
         // Register the PluginEndpointsMarker to signify that AddPluginEndpoints has been registered with DI
         services.TryAddSingleton<PluginEndpointsMarker<TContract>>();
-        // Register the PluginEndpointLifetimeTracker to handle disposal of created data sources on shutdown
-        services.TryAddSingleton<PluginEndpointLifetimeTracker>();
-        
-        PluginComponentPropertyActivator.Register(services);
 
         return services;
     }
