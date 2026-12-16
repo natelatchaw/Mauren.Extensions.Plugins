@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -124,5 +125,88 @@ public sealed class PluginDebugSiteTests
         PluginDebugSiteState state = app.Services.GetRequiredService<PluginDebugSiteState>();
         Assert.IsNotNull(state.LastError);
         StringAssert.Contains(state.LastError, nameof(ITestPlugin));
+    }
+
+    [TestMethod]
+    public async Task DebugSiteTargets_GenerateEntryPoint_PreservesSemicolons()
+    {
+        String targetsPath = FindDebuggingTargetsPath();
+        String tempDirectory = Path.Combine(Path.GetTempPath(), $"plugin-debug-targets-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDirectory);
+
+        try
+        {
+            const String contractName = "Discord.Interactions.IModuleBase";
+            String projectPath = Path.Combine(tempDirectory, "test.proj");
+            String intermediatePath = Path.Combine(tempDirectory, "obj") + Path.DirectorySeparatorChar;
+            String projectXml = $"""
+                <Project DefaultTargets="_PluginDebugSiteGenerateEntryPoint">
+                  <PropertyGroup>
+                    <PluginDebugSiteEnabled>true</PluginDebugSiteEnabled>
+                    <PluginDebugContract>{contractName}</PluginDebugContract>
+                    <IntermediateOutputPath>{intermediatePath}</IntermediateOutputPath>
+                  </PropertyGroup>
+                  <Import Project="{targetsPath}" />
+                </Project>
+                """;
+            await File.WriteAllTextAsync(projectPath, projectXml);
+
+            ProcessStartInfo startInfo = new("dotnet")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            startInfo.ArgumentList.Add("msbuild");
+            startInfo.ArgumentList.Add(projectPath);
+            startInfo.ArgumentList.Add("-nologo");
+            startInfo.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+
+            using Process process = Process.Start(startInfo)
+                ?? throw new AssertFailedException("Failed to start dotnet msbuild.");
+            String stdout = await process.StandardOutput.ReadToEndAsync();
+            String stderr = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+
+            Assert.AreEqual(0, process.ExitCode, $"dotnet msbuild failed.\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}");
+
+            String generatedPath = Path.Combine(intermediatePath, "PluginDebugSite.g.cs");
+            Assert.IsTrue(File.Exists(generatedPath), $"Expected generated file at '{generatedPath}'.");
+
+            String generated = await File.ReadAllTextAsync(generatedPath);
+            StringAssert.Contains(generated, "using Microsoft.AspNetCore.Builder;");
+            StringAssert.Contains(
+                generated,
+                $"await WebApplication.CreateBuilder(args).BuildPluginDebugSite<{contractName}>().RunAsync();");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDirectory))
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
+    }
+
+    private static String FindDebuggingTargetsPath()
+    {
+        DirectoryInfo? current = new(AppContext.BaseDirectory);
+        while (current is not null)
+        {
+            String candidate = Path.Combine(
+                current.FullName,
+                "src",
+                "Mauren.Extensions.Plugins.Debugging",
+                "build",
+                "Mauren.Extensions.Plugins.Debugging.targets");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+
+            current = current.Parent;
+        }
+
+        throw new FileNotFoundException("Could not locate Mauren.Extensions.Plugins.Debugging.targets.");
     }
 }
