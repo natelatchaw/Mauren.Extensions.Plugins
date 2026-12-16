@@ -1,6 +1,6 @@
+using System;
 using System.Collections.Generic;
 using System.Runtime.Loader;
-using System;
 
 namespace Mauren.Extensions.Plugins;
 

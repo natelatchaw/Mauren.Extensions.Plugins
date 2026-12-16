@@ -57,7 +57,7 @@ public static class PluginRazorComponentsServiceCollectionExtensions
 
         return services;
     }
-    
+
     /// <summary>
     /// Re-applies plugin component property activation so it decorates the last registered
     /// non-keyed <see cref="Microsoft.AspNetCore.Components.IComponentPropertyActivator"/>
@@ -84,7 +84,7 @@ public static class PluginRazorComponentsServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         PluginComponentPropertyActivator.Register(services);
-        
+
         return services;
     }
 }

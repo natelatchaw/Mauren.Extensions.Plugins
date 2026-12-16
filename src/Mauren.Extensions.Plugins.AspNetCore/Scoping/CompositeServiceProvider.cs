@@ -1,7 +1,7 @@
-using System.Collections.Generic;
-using System.Collections;
-using System.Threading.Tasks;
 using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
@@ -133,7 +133,7 @@ internal sealed class CompositeServiceProvider : IServiceProvider, IKeyedService
                 return _compositeServiceScopeFactory ??=
                     new CompositeServiceScopeFactory(_hostServiceScopeFactory, _pluginServiceScopeFactory);
             }
-            
+
             return _hostServiceScopeFactory ?? _pluginServiceScopeFactory;
         }
 
@@ -250,7 +250,7 @@ internal sealed class CompositeServiceProvider : IServiceProvider, IKeyedService
         Type elementType = enumerableServiceType.GetGenericArguments()[0];
         Type listType = typeof(List<>).MakeGenericType(elementType);
         IList merged = (IList)Activator.CreateInstance(listType)!;
-        
+
         // Only deduplicate reference types so forwarded host singletons aren't returned twice;
         // value types may have intentional duplicate registrations.
         Boolean shouldDeduplicate = !elementType.IsValueType;

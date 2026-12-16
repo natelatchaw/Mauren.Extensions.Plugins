@@ -1,10 +1,10 @@
+using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Linq.Expressions;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -23,19 +23,19 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
     /// </summary>
     private const BindingFlags PropertyBindingFlags =
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-    
+
     /// <summary>
     /// Cached <see cref="MethodInfo"/> for <see cref="ResolveRequiredService"/>, invoked by compiled property activators.
     /// </summary>
     private static readonly MethodInfo ResolveRequiredServiceMethod = typeof(PluginComponentPropertyActivator)
         .GetMethod(nameof(ResolveRequiredService), BindingFlags.NonPublic | BindingFlags.Static)!;
-    
+
     /// <summary>
     /// Cached <see cref="MethodInfo"/> for <see cref="ResolveRequiredKeyedService"/>, invoked by compiled property activators.
     /// </summary>
     private static readonly MethodInfo ResolveRequiredKeyedServiceMethod = typeof(PluginComponentPropertyActivator)
-            .GetMethod(nameof(ResolveRequiredKeyedService),BindingFlags.NonPublic | BindingFlags.Static)!;
-    
+            .GetMethod(nameof(ResolveRequiredKeyedService), BindingFlags.NonPublic | BindingFlags.Static)!;
+
 
     /// <summary>
     /// The shared registry used to map plugin component assemblies to their owning plugin service providers.
@@ -86,7 +86,7 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
         ServiceDescriptor? existing = services
             .Where(serviceDescriptor => !serviceDescriptor.IsKeyedService)
             .LastOrDefault(serviceDescriptor => serviceDescriptor.ServiceType == typeof(IComponentPropertyActivator));
-        
+
         if (existing is null)
         {
             services.AddSingleton<IComponentPropertyActivator>(serviceProvider =>
@@ -96,7 +96,7 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
             });
             return;
         }
-        
+
         // Avoid double-wrapping when PluginComponentPropertyActivator is already the active (last) registration
         if (IsPluginActivatorDescriptor(existing))
         {
@@ -130,13 +130,13 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
     public static void EnsureActive(IServiceProvider serviceProvider)
     {
         ArgumentNullException.ThrowIfNull(serviceProvider);
-        
+
         IComponentPropertyActivator? activator = serviceProvider.GetService<IComponentPropertyActivator>();
         if (activator is PluginComponentPropertyActivator)
         {
             return;
         }
-        
+
         throw new InvalidOperationException(
             "Plugin component property injection is not active because IComponentPropertyActivator " +
             "was overwritten or removed after plugin services were registered. " +
@@ -285,7 +285,7 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
         {
             return static (_, _) => { };
         }
-        
+
         // Define the lambda's parameters: (IServiceProvider serviceProvider, IComponent component) => ...
         ParameterExpression serviceProviderParameter = Expression.Parameter(typeof(IServiceProvider), "serviceProvider");
         ParameterExpression componentParameter = Expression.Parameter(typeof(IComponent), "component");
@@ -299,7 +299,7 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
             // Cast `component` to the exact type that declares the property: (DeclaringType)component.
             // Using DeclaringType (instead of componentType) is required for private/protected setters on base classes.
             UnaryExpression componentExpression = Expression.Convert(
-                componentParameter, 
+                componentParameter,
                 injectablePropertyInfo.DeclaringType!);
 
             // Build a call to our static helper that resolves the service (or throws if missing) and returns Object.
@@ -325,14 +325,14 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
 
             // Cast/unbox the returned Object to the property's actual type: (PropertyType)resolvedValue.
             UnaryExpression convertedExpression = Expression.Convert(
-                resolvedValue, 
+                resolvedValue,
                 injectablePropertyInfo.PropertyType);
 
             // Invoke the property's set_<Name> method directly: ((DeclaringType)component).set_Property((PropertyType)resolvedValue).
             // Using Expression.Call (instead of Expression.Assign/Property) works cleanly for private and init-only setters.
             MethodCallExpression callExpression = Expression.Call(
-                componentExpression, 
-                setterMethodInfo, 
+                componentExpression,
+                setterMethodInfo,
                 convertedExpression);
 
             statements.Add(callExpression);
@@ -421,7 +421,7 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
                 $"Cannot provide a value for keyed property '{propertyName}'.",
                 $"The service provider does not implement IKeyedServiceProvider."));
         }
-        
+
         if (keyedServiceProvider.GetKeyedService(serviceType, serviceKey) is not { } value)
         {
             throw new InvalidOperationException(String.Join(' ',
@@ -477,17 +477,17 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
                 {
                     continue;
                 }
-                
+
                 // Deduplicate true virtual/override slots while keeping 'new' hidden base properties
                 if (!setter.IsPrivate && !seenSetterSlots.Add(setter.GetBaseDefinition()))
                 {
                     continue;
                 }
-                
+
                 properties.Add(new InjectableProperty(property, injectAttribute.Key));
             }
         }
-        
+
         return properties;
     }
 

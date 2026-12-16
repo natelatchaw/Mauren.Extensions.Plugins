@@ -1,6 +1,6 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
 
@@ -54,11 +54,11 @@ internal static class ScopedCssHelper
 
             String versionToken = PluginStaticAssetEndpointFactory.ToVersionToken(asset.ETag);
             String href = $"/_content/{assemblyName}/{asset.RequestPath}?v={versionToken}";
-            
+
             stylesheets.Add(new PluginStylesheet(pluginId, assemblyName, href, asset.ETag));
         }
 
         return stylesheets;
     }
-    
+
 }

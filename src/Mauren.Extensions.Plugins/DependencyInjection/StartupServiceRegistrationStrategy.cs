@@ -1,5 +1,5 @@
-using System.Reflection;
 using System;
+using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -52,7 +52,7 @@ internal sealed class StartupServiceRegistrationStrategy(IConfiguration configur
 
         ConstructorInfo? constructorInfo =
             type.GetConstructor([typeof(IConfiguration)]) ?? type.GetConstructor(Type.EmptyTypes);
-        
+
         return constructorInfo is not null;
     };
 

@@ -1,6 +1,6 @@
+using System;
 using System.Reflection;
 using System.Runtime.Loader;
-using System;
 using Mauren.Extensions.Plugins.Internal;
 using Microsoft.Extensions.FileProviders;
 

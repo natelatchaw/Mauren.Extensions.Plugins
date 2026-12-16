@@ -1,10 +1,10 @@
+using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
-using System.Threading.Tasks;
 using System.Threading;
-using System;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -279,7 +279,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         {
             return;
         }
-        
+
         lock (_lock)
         {
             if (_disposed)
@@ -339,7 +339,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
                 throw;
             }
         }
-        
+
         cancellationTokenSource.Cancel();
         cancellationTokenSource.Dispose();
 

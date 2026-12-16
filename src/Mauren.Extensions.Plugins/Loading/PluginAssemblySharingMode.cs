@@ -12,7 +12,7 @@ public enum PluginAssemblySharingMode
     /// isolating different versions of host-loaded third-party libraries.
     /// </summary>
     HostFirst,
-    
+
     /// <summary>
     /// Delegates only assemblies listed in <see cref="PluginAssemblySharingOptions.SharedAssemblyNames"/>
     /// to <see cref="System.Runtime.Loader.AssemblyLoadContext.Default"/>. All other dependencies

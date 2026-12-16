@@ -1,6 +1,6 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
-using System;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
 
@@ -63,7 +63,7 @@ internal sealed class PluginEndpointLifetimeTracker : IDisposable
             {
                 return;
             }
-            
+
             _disposed = true;
             toDispose = [.. _disposables];
             _disposables.Clear();

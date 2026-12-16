@@ -7,8 +7,8 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
-using System.Threading.Tasks;
 using System.Threading;
+using System.Threading.Tasks;
 using Mauren.Extensions.Plugins.Internal;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -84,7 +84,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     /// handlers never observe overlapping notifications.
     /// </summary>
     private readonly SemaphoreSlim _gate = new(1, 1);
-    
+
     /// <summary>
     /// Per-plugin-ID gates serializing concurrent loads targeting the same plugin identifier
     /// without blocking loads or unloads for unrelated plugins.
@@ -237,7 +237,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     Task<String> IPluginLoader.LoadAsync(IFileInfo file, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(file);
-        
+
         // Delegate call to LoadCoreAsync
         return LoadCoreAsync(file, logicalId: null, cancellationToken);
     }

@@ -127,7 +127,7 @@ internal sealed class EmbeddedPluginStaticAssetProvider<TContract> : IPluginStat
                 MemoryStream stream = new MemoryStream(content, writable: false);
                 return ValueTask.FromResult<Stream>(stream);
             };
-            
+
             PluginStaticAsset asset = new PluginStaticAsset(
                 RequestPath: normalizedPath,
                 ContentType: contentType,
@@ -135,7 +135,7 @@ internal sealed class EmbeddedPluginStaticAssetProvider<TContract> : IPluginStat
                 Length: content.LongLength,
                 OpenReadAsync: openReadAsync,
                 IsScopedCssBundle: isScopedCssBundle);
-            
+
             assets.Add(asset);
         }
     }

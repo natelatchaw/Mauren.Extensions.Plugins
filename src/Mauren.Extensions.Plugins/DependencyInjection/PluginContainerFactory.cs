@@ -1,12 +1,12 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
-using System;
 using Mauren.Extensions.Plugins.Internal;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -231,7 +231,7 @@ internal sealed class PluginContainerFactory : IPluginContainerFactory
 
             return;
         }
-        
+
         // Ignore non-keyed service provider
         if (serviceProvider is not IKeyedServiceProvider keyedServiceProvider)
         {

@@ -1,9 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
-using System.Threading.Tasks;
 using System.Threading;
-using System;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.StaticFiles;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
@@ -52,7 +52,7 @@ internal sealed class PhysicalPluginStaticAssetProvider<TContract> : IPluginStat
             {
                 continue;
             }
-            
+
             // Skip reparse-point root directories to avoid escaping the plugin folder
             if ((File.GetAttributes(rootDirectory) & FileAttributes.ReparsePoint) != 0)
             {
@@ -62,7 +62,7 @@ internal sealed class PhysicalPluginStaticAssetProvider<TContract> : IPluginStat
             await CollectDirectoryAsync(rootDirectory, rootDirectory, assemblyName, seenPaths, assets, cancellationToken)
                 .ConfigureAwait(false);
         }
-        
+
         return assets;
     }
 
@@ -103,7 +103,7 @@ internal sealed class PhysicalPluginStaticAssetProvider<TContract> : IPluginStat
             {
                 continue;
             }
-            
+
             if (!StaticAssetPathValidator.IsUnderRoot(rootDirectory, filePath))
             {
                 continue;
@@ -116,7 +116,7 @@ internal sealed class PhysicalPluginStaticAssetProvider<TContract> : IPluginStat
             {
                 continue;
             }
-            
+
             // First matching root wins (_content/{AssemblyName}/ overrides wwwroot/)
             if (!seenPaths.Add(normalizedPath))
             {
@@ -127,7 +127,7 @@ internal sealed class PhysicalPluginStaticAssetProvider<TContract> : IPluginStat
             {
                 contentType = "application/octet-stream";
             }
-            
+
             FileInfo fileInfo = new(filePath);
             String eTag = await ComputeETagAsync(filePath, cancellationToken).ConfigureAwait(false);
             Boolean isScopedCssBundle = ScopedCssHelper.IsScopedCssBundle(assemblyName, normalizedPath);
@@ -143,7 +143,7 @@ internal sealed class PhysicalPluginStaticAssetProvider<TContract> : IPluginStat
 
             PluginStaticAsset asset = new(RequestPath: normalizedPath, ContentType: contentType, ETag: eTag,
                 Length: fileInfo.Length, OpenReadAsync: openReadAsync, IsScopedCssBundle: isScopedCssBundle);
-            
+
             assets.Add(asset);
         }
     }

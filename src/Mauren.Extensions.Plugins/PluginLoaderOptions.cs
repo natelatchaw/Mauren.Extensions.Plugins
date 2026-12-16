@@ -1,5 +1,5 @@
-using System.Collections.Generic;
 using System;
+using System.Collections.Generic;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Mauren.Extensions.Plugins;
@@ -28,7 +28,7 @@ public sealed class PluginLoaderOptions
     /// into each plugin's child container.
     /// </summary>
     internal HashSet<Type> ForwardedHostServices { get; } = [];
-    
+
     /// <summary>
     /// Gets the set of additional keyed host service registrations to forward from the host container
     /// into each plugin's child container.
@@ -40,13 +40,13 @@ public sealed class PluginLoaderOptions
     /// to copy or propagate into loaded plugin child containers.
     /// </summary>
     internal IEnumerable<ServiceDescriptor>? HostServiceDescriptors { get; private set; }
-    
+
     /// <summary>
     /// Per-contract delegates configuring <see cref="PluginAssemblySharingOptions"/> on top of
     /// the global DI defaults.
     /// </summary>
     internal List<Action<PluginAssemblySharingOptions>> AssemblySharingConfigurators { get; } = [];
-    
+
     /// <summary>
     /// Gets a delegate that lazily creates or resolves a contract-specific
     /// <see cref="IPluginLoadContextFactory"/> overriding the default factory registered in dependency injection.
@@ -96,7 +96,7 @@ public sealed class PluginLoaderOptions
         ForwardedHostServices.Add(serviceType);
         return this;
     }
-    
+
     /// <summary>
     /// Adds a keyed host service registration to be forwarded into each plugin's child container.
     /// </summary>
@@ -158,7 +158,7 @@ public sealed class PluginLoaderOptions
         HostServiceDescriptors = descriptors;
         return this;
     }
-    
+
     /// <summary>
     /// Configures assembly sharing options for this plugin contract on top of any global defaults
     /// registered via <c>ConfigurePluginAssemblySharing</c>.

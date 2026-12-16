@@ -1,12 +1,12 @@
-using System.Collections.Generic;
 using System;
-using Mauren.Extensions.Plugins.Internal;
+using System.Collections.Generic;
 using Mauren.Extensions.Plugins;
+using Mauren.Extensions.Plugins.Internal;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 // ReSharper disable once CheckNamespace - Dependency Injection extensions
@@ -175,7 +175,7 @@ public static class PluginServiceCollectionExtensions
 
                 PluginAssemblySharingOptions sharingOptions =
                     ResolveSharingOptions(serviceProvider, options.AssemblySharingConfigurators);
-                
+
                 IPluginLoadContextFactory pluginLoadContextFactory;
                 Boolean ownsLoadContextFactory;
                 if (options.LoadContextFactoryProvider is { } factoryProvider)
@@ -339,7 +339,7 @@ public static class PluginServiceCollectionExtensions
             configure?.Invoke(shadowCopyOptions);
 
             PluginAssemblySharingOptions sharingOptions = ResolveSharingOptions(serviceProvider);
-            
+
             return new ShadowCopyPluginLoadContextFactory(shadowCopyOptions, sharingOptions);
         });
         services.Replace(serviceDescriptor);
@@ -373,7 +373,7 @@ public static class PluginServiceCollectionExtensions
 
         return services;
     }
-    
+
     /// <summary>
     /// Configures default <see cref="PluginAssemblySharingOptions"/> applied to plugin load context
     /// factories registered in <paramref name="services"/>.

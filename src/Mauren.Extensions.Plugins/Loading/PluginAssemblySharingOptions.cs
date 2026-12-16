@@ -1,6 +1,6 @@
+using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -14,7 +14,7 @@ public sealed class PluginAssemblySharingOptions
     /// Defaults to <see cref="PluginAssemblySharingMode.Isolated"/>.
     /// </summary>
     public PluginAssemblySharingMode Mode { get; set; } = PluginAssemblySharingMode.Isolated;
-    
+
     /// <summary>
     /// Gets the simple assembly names that are always delegated to
     /// <see cref="System.Runtime.Loader.AssemblyLoadContext.Default"/> (even if the host has not
@@ -28,7 +28,7 @@ public sealed class PluginAssemblySharingOptions
         {
             Mode = this.Mode,
         };
-        
+
         foreach (String assemblyName in SharedAssemblyNames)
         {
             copy.SharedAssemblyNames.Add(assemblyName);

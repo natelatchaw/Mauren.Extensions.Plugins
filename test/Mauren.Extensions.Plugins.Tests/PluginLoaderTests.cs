@@ -1,10 +1,10 @@
-﻿using Microsoft.Extensions.Configuration;
+﻿using System.Collections.Concurrent;
+using System.Runtime.Loader;
+using Mauren.Extensions.Plugins.Tests.Infrastructure;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
-using System.Collections.Concurrent;
-using System.Runtime.Loader;
-using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
 namespace Mauren.Extensions.Plugins.Tests;
 

@@ -1,6 +1,6 @@
+using System;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
-using System;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
 
@@ -62,9 +62,9 @@ internal static class StaticAssetPathValidator
     {
         String normalizedRoot = Path.GetFullPath(rootDirectory)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        
+
         String normalizedFullPath = Path.GetFullPath(fullPath);
-        
+
         return normalizedFullPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
     }
 }

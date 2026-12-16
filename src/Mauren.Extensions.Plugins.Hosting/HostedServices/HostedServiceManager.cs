@@ -1,10 +1,10 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Threading.Tasks;
 using System.Threading;
-using System;
+using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -106,7 +106,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
             {
                 continue;
             }
-            
+
             await RunAsync(pluginContext, cancellationToken).ConfigureAwait(false);
         }
     }

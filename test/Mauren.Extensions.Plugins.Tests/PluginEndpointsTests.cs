@@ -1,4 +1,6 @@
+using System.Text;
 using Mauren.Extensions.Plugins.AspNetCore;
+using Mauren.Extensions.Plugins.Tests.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -6,8 +8,6 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
-using System.Text;
-using Mauren.Extensions.Plugins.Tests.Infrastructure;
 
 namespace Mauren.Extensions.Plugins.Tests;
 

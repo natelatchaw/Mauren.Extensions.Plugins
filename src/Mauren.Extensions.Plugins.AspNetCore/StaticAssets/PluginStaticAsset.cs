@@ -1,7 +1,7 @@
-using System.IO;
-using System.Threading.Tasks;
-using System.Threading;
 using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
 
@@ -20,5 +20,5 @@ namespace Mauren.Extensions.Plugins.AspNetCore;
 /// <see langword="true"/> if this asset is a Razor CSS isolation bundle
 /// (e.g., <c>{AssemblyName}.bundle.scp.css</c> or <c>{AssemblyName}.styles.css</c>).
 /// </param>
-public sealed record PluginStaticAsset(String RequestPath, String ContentType, String ETag, Int64 Length, 
+public sealed record PluginStaticAsset(String RequestPath, String ContentType, String ETag, Int64 Length,
     Func<CancellationToken, ValueTask<Stream>> OpenReadAsync, Boolean IsScopedCssBundle);

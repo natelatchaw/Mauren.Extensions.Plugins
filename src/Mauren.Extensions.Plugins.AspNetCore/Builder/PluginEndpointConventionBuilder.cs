@@ -35,7 +35,7 @@ public sealed class PluginEndpointConventionBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(addConvention);
         ArgumentNullException.ThrowIfNull(addFinallyConvention);
-        
+
         _addConvention = addConvention;
         _addFinallyConvention = addFinallyConvention;
     }

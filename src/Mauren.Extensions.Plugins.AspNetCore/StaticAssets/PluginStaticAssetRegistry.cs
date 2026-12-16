@@ -1,7 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using System;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
 
@@ -97,7 +97,7 @@ internal sealed class PluginStaticAssetRegistry : IPluginStaticAssets
             .OrderBy(stylesheet => stylesheet.AssemblyName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(stylesheet => stylesheet.Href, StringComparer.OrdinalIgnoreCase);
         PluginStylesheet[] rebuiltSnapshot = [.. pluginStylesheets];
-        
+
         Volatile.Write(ref _snapshot, rebuiltSnapshot);
     }
 }

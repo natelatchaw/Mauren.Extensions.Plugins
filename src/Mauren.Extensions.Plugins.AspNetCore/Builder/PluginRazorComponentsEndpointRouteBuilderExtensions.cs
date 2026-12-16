@@ -1,12 +1,12 @@
-using System.Collections.Generic;
 using System;
-using Mauren.Extensions.Plugins.AspNetCore;
+using System.Collections.Generic;
 using Mauren.Extensions.Plugins;
+using Mauren.Extensions.Plugins.AspNetCore;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 // ReSharper disable once CheckNamespace - IEndpointRouteBuilder extensions
@@ -96,7 +96,7 @@ public static class PluginRazorComponentsEndpointRouteBuilderExtensions
         // Initialize a PluginEndpointDataSource
         PluginEndpointDataSource<TContract> dataSource = new(logger, pluginLoader, serviceProvider,
             pluginEndpointMappers, optionsMonitor);
-        
+
         // Track the lifetime of the PluginEndpointDataSource as IDisposable
         lifetimeTracker.Track(dataSource);
         // Add the initialized PluginEndpointDataSource to the endpoint's list of DataSources

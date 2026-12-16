@@ -1,5 +1,5 @@
-using System.Reflection;
 using System;
+using System.Reflection;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -32,7 +32,7 @@ internal sealed class StartupEndpointRegistrationStrategy : IEndpointRegistratio
         // If the type's name does not end in 'Startup'
         if (!type.Name.EndsWith("Startup", StringComparison.OrdinalIgnoreCase))
             return false;
-        
+
         MethodInfo? mapMethod = FindMapMethod(type);
         if (mapMethod is null || mapMethod.ReturnType != typeof(void))
             return false;

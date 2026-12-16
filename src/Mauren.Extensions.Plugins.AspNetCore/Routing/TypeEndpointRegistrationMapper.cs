@@ -1,6 +1,6 @@
+using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System;
 using Microsoft.AspNetCore.Routing;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;

@@ -1,10 +1,10 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
-using System;
 
 namespace Mauren.Extensions.Plugins.Internal;
 
@@ -64,7 +64,7 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
         _sharedAssemblyNames = sharingOptions is not null
             ? new HashSet<String>(sharingOptions.SharedAssemblyNames, StringComparer.OrdinalIgnoreCase)
             : new HashSet<String>(StringComparer.OrdinalIgnoreCase);
-        
+
         if (!String.IsNullOrEmpty(assemblyPath))
         {
             _resolver = new AssemblyDependencyResolver(assemblyPath);
@@ -81,7 +81,7 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
         {
             return null;
         }
-        
+
         // In HostFirst mode, reuse host-loaded assemblies to preserve legacy sharing behavior
         if (_sharingMode == PluginAssemblySharingMode.HostFirst)
         {
@@ -92,7 +92,7 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
             if (loadedAssembly is not null)
                 return loadedAssembly;
         }
-        
+
         String? assemblyPath = _resolver?.ResolveAssemblyToPath(assemblyName);
 
         // Fallback for plugins without a .deps.json file that ship sibling or satellite dependency DLLs
@@ -147,7 +147,7 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
                 }
             }
         }
-        
+
         return IntPtr.Zero;
     }
 
@@ -175,7 +175,7 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
         {
             return [unmanagedDllName, $"lib{unmanagedDllName}.dylib", $"{unmanagedDllName}.dylib"];
         }
-        
+
         return [unmanagedDllName, $"lib{unmanagedDllName}.so", $"{unmanagedDllName}.so"];
     }
 }

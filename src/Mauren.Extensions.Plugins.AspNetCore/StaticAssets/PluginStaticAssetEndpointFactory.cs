@@ -1,12 +1,12 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using System;
-using Microsoft.AspNetCore.Http.Headers;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.AspNetCore.Http.Headers;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Net.Http.Headers;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
@@ -47,7 +47,7 @@ internal static class PluginStaticAssetEndpointFactory
         {
             DisplayName = $"Plugin static asset {rawPattern}"
         };
-        
+
         // Restrict to GET and HEAD so ASP.NET Core returns 405 Method Not Allowed for POST/PUT/DELETE
         builder.Metadata.Add(new HttpMethodMetadata([HttpMethods.Get, HttpMethods.Head]));
 
@@ -126,8 +126,8 @@ internal static class PluginStaticAssetEndpointFactory
     /// <returns><see langword="true"/> when a match or wildcard is present.</returns>
     private static Boolean MatchesAnyETag(IList<EntityTagHeaderValue> ifNoneMatch, EntityTagHeaderValue currentETag)
     {
-        return ifNoneMatch.Any(candidate => 
-            candidate.Equals(EntityTagHeaderValue.Any) || 
+        return ifNoneMatch.Any(candidate =>
+            candidate.Equals(EntityTagHeaderValue.Any) ||
             candidate.Compare(currentETag, useStrongComparison: false));
     }
 }
