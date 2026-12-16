@@ -22,6 +22,7 @@
 | [Mauren.Extensions.Plugins](src/Mauren.Extensions.Plugins/README.md) | Default plugin loader, pluggable `AssemblyLoadContext` factories (direct, in-memory, shadow-copy), type discoverer, and child DI container engine. |
 | [Mauren.Extensions.Plugins.Hosting](src/Mauren.Extensions.Plugins.Hosting/README.md) | Generic Host integration for orchestrating plugin `IHostedService` instances. |
 | [Mauren.Extensions.Plugins.AspNetCore](src/Mauren.Extensions.Plugins.AspNetCore/README.md) | ASP.NET Core integration for dynamic plugin HTTP endpoints, conventions, and Blazor Razor components. |
+| [Mauren.Extensions.Plugins.Debugging](src/Mauren.Extensions.Plugins.Debugging/README.md) | Self-hosted F5 debug site, shell Razor Class Library, and MSBuild props/targets for developing plugins in `Debug` builds. |
 
 ## Quick Start
 
@@ -124,3 +125,4 @@ See the [Architecture & Concurrency Guide](docs/architecture.md) for the high-le
 - [Mauren.Extensions.Plugins](src/Mauren.Extensions.Plugins/README.md)
 - [Mauren.Extensions.Plugins.Hosting](src/Mauren.Extensions.Plugins.Hosting/README.md)
 - [Mauren.Extensions.Plugins.AspNetCore](src/Mauren.Extensions.Plugins.AspNetCore/README.md)
+- [Mauren.Extensions.Plugins.Debugging](src/Mauren.Extensions.Plugins.Debugging/README.md)

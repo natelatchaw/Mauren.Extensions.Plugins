@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!--
+    SPIKE: a normal Razor Class Library plugin that becomes an F5-runnable executable in Debug only.
+    Everything inside the Debug-conditioned groups below is what build/Mauren.Extensions.Plugins.Debugging.props
+    (plus the package's dependency closure) would inject automatically in the real package.
+  -->
+
+  <!-- Production shape: a dynamically loadable library (copies NuGet dependencies next to the DLL). -->
+  <PropertyGroup Condition="'$(Configuration)' != 'Debug'">
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+
+  <!--
+    Debug shape: an executable. Must be set in the project body (or a .props file), NOT a NuGet .targets file,
+    because Microsoft.NET.Sdk.BeforeCommon.targets derives _IsExecutable / UseAppHost / runtimeconfig generation
+    from OutputType before NuGet .targets are imported.
+  -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <OutputType>Exe</OutputType>
+    <DefineConstants>$(DefineConstants);PLUGIN_DEBUG_SITE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      The contract is shared with the host. In production it must NOT ship in the plugin folder (so the plugin
+      binds to the host's copy); in Debug the exe needs it on its own probing path (TPA) to start at all.
+    -->
+    <ProjectReference Include="..\Spike.Contracts\Spike.Contracts.csproj">
+      <Private Condition="'$(Configuration)' != 'Debug'">false</Private>
+    </ProjectReference>
+  </ItemGroup>
+
+  <!-- Debug-only debug-site dependencies (the future package's closure). -->
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <ProjectReference Include="..\..\..\src\Mauren.Extensions.Plugins\Mauren.Extensions.Plugins.csproj" />
+    <ProjectReference Include="..\..\..\src\Mauren.Extensions.Plugins.Hosting\Mauren.Extensions.Plugins.Hosting.csproj" />
+    <ProjectReference Include="..\..\..\src\Mauren.Extensions.Plugins.AspNetCore\Mauren.Extensions.Plugins.AspNetCore.csproj" />
+    <ProjectReference Include="..\Spike.DebugShell\Spike.DebugShell.csproj" />
+  </ItemGroup>
+
+</Project>

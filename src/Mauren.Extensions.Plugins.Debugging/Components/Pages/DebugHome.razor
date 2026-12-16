@@ -1,0 +1,42 @@
+@page "/"
+@implements IDisposable
+@inject PluginDebugSiteState DebugState
+
+<h1>Plugin Debug Site</h1>
+
+@if (DebugState.GetSnapshot() is { } snapshot)
+{
+    @if (!String.IsNullOrEmpty(snapshot.LastError))
+    {
+        <div role="alert" style="padding: 0.75rem 1rem; border: 1px solid #dc2626; background: #fef2f2; color: #991b1b; border-radius: 6px; margin-bottom: 1rem;">
+            <strong>Plugin load error:</strong> @snapshot.LastError
+        </div>
+    }
+
+    <p>
+        Contract: <code>@snapshot.ContractName</code><br />
+        Plugin ID: <code>@(snapshot.PluginId ?? "(not loaded)")</code><br />
+        Discovered types: <strong>@snapshot.DiscoveredTypes.Count</strong>
+    </p>
+}
+
+<p>
+    Open the <a href="/_debug">debug dashboard</a> to inspect discovered types, routable components, mapped endpoints, reload the plugin, and run a GC leak check.
+</p>
+
+@code {
+    protected override void OnInitialized()
+    {
+        DebugState.Changed += HandleStateChanged;
+    }
+
+    private void HandleStateChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        DebugState.Changed -= HandleStateChanged;
+    }
+}
