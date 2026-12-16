@@ -1,5 +1,5 @@
-﻿using Microsoft.Extensions.FileProviders;
 using System.Runtime.Loader;
+using Microsoft.Extensions.FileProviders;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -19,8 +19,8 @@ public interface IPluginLoadContextFactory
     /// </param>
     ///
     /// <returns>
-    /// An <see cref="AssemblyLoadContext"/> hosting the loaded assembly
-    /// and its isolated dependencies.
+    /// A <see cref="PluginLoadResult"/> containing the isolated <see cref="AssemblyLoadContext"/>
+    /// and the exact entry-point <see cref="System.Reflection.Assembly"/> that was loaded.
     /// </returns>
-    AssemblyLoadContext Load(IFileInfo fileInfo);
+    PluginLoadResult Load(IFileInfo fileInfo);
 }

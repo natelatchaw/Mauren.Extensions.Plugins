@@ -1,7 +1,8 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.Loader;
+using Microsoft.Extensions.FileProviders;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -39,4 +40,19 @@ public interface IPluginContext<TContract>
     /// scoped to this plugin context.
     /// </summary>
     IServiceProvider Provider { get; }
+
+    /// <summary>
+    /// Gets the plugin's entry <see cref="Assembly"/>.
+    /// </summary>
+    Assembly EntryAssembly { get; }
+
+    /// <summary>
+    /// Gets the source <see cref="IFileInfo"/> from which this plugin was loaded.
+    /// </summary>
+    IFileInfo SourceFile { get; }
+
+    /// <summary>
+    /// Gets the UTC timestamp at which this plugin context was loaded.
+    /// </summary>
+    DateTimeOffset LoadedAt { get; }
 }

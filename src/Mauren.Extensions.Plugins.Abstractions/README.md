@@ -93,4 +93,4 @@ A default `Startup`-class convention is provided by `Mauren.Extensions.Plugins`.
 
 - `Mauren.Extensions.Plugins`: the default loader implementation, load contexts, and child DI container engine.
 - `Mauren.Extensions.Plugins.Hosting`: runs plugin `IHostedService`s.
-- `Mauren.Extensions.Plugins.Endpoints`: exposes plugin ASP.NET Core HTTP endpoints and routable Razor components.
+- `Mauren.Extensions.Plugins.AspNetCore`: exposes plugin ASP.NET Core HTTP endpoints and routable Razor components.

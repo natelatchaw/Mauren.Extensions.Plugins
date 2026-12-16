@@ -10,7 +10,7 @@ on:
 env:
   CONFIGURATION: Release
   SOLUTION: Mauren.Extensions.Plugins.slnx
-  TEST_PROJECT: test/Mauren.Extensions.Plugins.Test/Mauren.Extensions.Plugins.Test.csproj
+  TEST_PROJECT: test/Mauren.Extensions.Plugins.Tests/Mauren.Extensions.Plugins.Tests.csproj
 
 jobs:
   build:
@@ -42,8 +42,11 @@ jobs:
       - name: Restore Dependencies
         run: dotnet restore "${{ env.SOLUTION }}"
 
+      - name: Verify Code Formatting
+        run: dotnet format "${{ env.SOLUTION }}" --verify-no-changes --no-restore
+
       - name: Build Solution
-        run: dotnet build "${{ env.SOLUTION }}" --configuration "${{ env.CONFIGURATION }}" --no-restore ${{ steps.version.outputs.arg }}
+        run: dotnet build "${{ env.SOLUTION }}" --configuration "${{ env.CONFIGURATION }}" --no-restore ${{ steps.version.outputs.arg }} -p:RepositoryUrl="https://github.com/${{ github.repository }}.git"
 
       - name: Test Solution
         run: >-

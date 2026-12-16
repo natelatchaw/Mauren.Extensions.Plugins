@@ -1,0 +1,50 @@
+@page "/"
+@page "/_debug"
+@inject EndpointDataSource Endpoints
+
+<PageTitle>Debug dashboard</PageTitle>
+
+<h1>Debug dashboard</h1>
+
+<section>
+    <h2>Spike probes</h2>
+    <ul>
+        <li><a href="/_debug/info">/_debug/info</a> &mdash; plugin context, ALC names, double-load diagnostics</li>
+        <li><a href="/_debug/assets">/_debug/assets</a> &mdash; which static-web-asset URLs resolve</li>
+    </ul>
+    <form method="post" action="/_debug/reload">
+        <button type="submit">Unload + GC check + reload plugin</button>
+    </form>
+</section>
+
+<section>
+    <h2>Routes</h2>
+    <table>
+        <thead>
+            <tr><th>Route</th><th>Display name</th><th>Owner ALC</th></tr>
+        </thead>
+        <tbody>
+            @foreach (RouteEndpoint endpoint in Endpoints.Endpoints.OfType<RouteEndpoint>().OrderBy((RouteEndpoint e) => e.RoutePattern.RawText))
+            {
+                <tr>
+                    <td><code>@endpoint.RoutePattern.RawText</code></td>
+                    <td>@endpoint.DisplayName</td>
+                    <td>@GetOwnerLoadContext(endpoint)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</section>
+
+@code {
+    private static String GetOwnerLoadContext(RouteEndpoint endpoint)
+    {
+        // Razor component endpoints carry ComponentTypeMetadata; Minimal APIs carry their MethodInfo.
+        Type? ownerType = endpoint.Metadata.GetMetadata<ComponentTypeMetadata>()?.Type
+            ?? endpoint.Metadata.GetMetadata<MethodInfo>()?.DeclaringType;
+
+        return ownerType is null
+            ? "—"
+            : AssemblyLoadContext.GetLoadContext(ownerType.Assembly)?.Name ?? "?";
+    }
+}

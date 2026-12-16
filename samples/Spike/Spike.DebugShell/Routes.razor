@@ -1,0 +1,21 @@
+@implements IDisposable
+@inject IPluginComponentAssemblies PluginAssemblies
+
+<Router AppAssembly="typeof(App).Assembly"
+        AdditionalAssemblies="PluginAssemblies.Assemblies">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(ShellLayout)" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+</Router>
+
+@code {
+    protected override void OnInitialized() =>
+        PluginAssemblies.Changed += OnPluginAssembliesChanged;
+
+    private void OnPluginAssembliesChanged() =>
+        _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() =>
+        PluginAssemblies.Changed -= OnPluginAssembliesChanged;
+}

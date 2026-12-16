@@ -1,6 +1,8 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.Loader;
+using Microsoft.Extensions.FileProviders;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -29,4 +31,13 @@ internal sealed class PluginContext<TContract>(String id) : IPluginContext<TCont
 
     /// <inheritdoc/>
     public required IServiceProvider Provider { get; init; }
+
+    /// <inheritdoc/>
+    public required Assembly EntryAssembly { get; init; }
+
+    /// <inheritdoc/>
+    public required IFileInfo SourceFile { get; init; }
+
+    /// <inheritdoc/>
+    public required DateTimeOffset LoadedAt { get; init; }
 }

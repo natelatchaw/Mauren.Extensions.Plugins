@@ -1,0 +1,27 @@
+@page "/spike/interactive"
+@rendermode InteractiveServer
+@inject GreetingService Greeting
+
+<PageTitle>Spike (Interactive Server)</PageTitle>
+
+<h1 class="spike-title">@Greeting.Greet("interactive page")</h1>
+
+<p>Render phase: <strong>@(RendererInfo.IsInteractive ? "interactive circuit" : "prerender")</strong></p>
+<p>Component code is running in load context: <strong>@LoadContextName</strong></p>
+<p>Plugin service is running in load context: <strong>@Greeting.LoadContextName</strong></p>
+
+<p>
+    Count: <strong>@_count</strong>
+    <button @onclick="Increment">+1</button>
+</p>
+
+<p class="spike-marker">HOT RELOAD MARKER: v1</p>
+
+@code {
+    private Int32 _count;
+
+    private static String LoadContextName =>
+        AssemblyLoadContext.GetLoadContext(typeof(InteractiveSpikePage).Assembly)?.Name ?? "?";
+
+    private void Increment() => _count++;
+}

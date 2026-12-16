@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <PluginDebugSiteEnabled Condition="'$(PluginDebugSiteEnabled)' == '' and '$(Configuration)' == 'Debug'">true</PluginDebugSiteEnabled>
+    <PluginDebugSiteFile Condition="'$(PluginDebugSiteFile)' == ''">DebugSite.cs</PluginDebugSiteFile>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PluginDebugSiteEnabled)' == 'true'">
+    <OutputType>Exe</OutputType>
+    <DefineConstants>$(DefineConstants);PLUGIN_DEBUG_SITE</DefineConstants>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,175 @@
+@page "/_debug"
+@implements IDisposable
+@inject PluginDebugSiteState DebugState
+@inject IPluginComponentAssemblies PluginComponentAssemblies
+@inject EndpointDataSource EndpointDataSource
+
+<h1>Debug Dashboard</h1>
+
+@if (!String.IsNullOrEmpty(_snapshot.LastError))
+{
+    <div role="alert" style="padding: 0.75rem 1rem; border: 1px solid #dc2626; background: #fef2f2; color: #991b1b; border-radius: 6px; margin-bottom: 1rem;">
+        <strong>Error:</strong> @_snapshot.LastError
+    </div>
+}
+
+<div style="display: flex; gap: 0.75rem; margin-bottom: 1.5rem;">
+    <button type="button" @onclick="ReloadAsync" disabled="@_isBusy"
+            style="padding: 0.5rem 1rem; cursor: pointer;">
+        @(_isBusy ? "Working..." : "Reload Plugin")
+    </button>
+    <button type="button" @onclick="RunGcCheck" disabled="@_isBusy"
+            style="padding: 0.5rem 1rem; cursor: pointer;">
+        Run GC Check
+    </button>
+</div>
+
+@if (_gcResult is not null)
+{
+    <p style="padding: 0.5rem 0.75rem; background: #f3f4f6; border-radius: 6px;">
+        GC Check: Tracked <strong>@_gcResult.TotalTracked</strong> unloaded context(s) —
+        Collected: <strong>@_gcResult.Collected</strong>,
+        Still rooted: <strong>@_gcResult.StillAlive</strong>
+        @if (_gcResult.TotalTracked > 0)
+        {
+            <span>@(_gcResult.StillAlive == 0 ? " (collected)" : " (still rooted)")</span>
+        }
+    </p>
+}
+
+<section style="margin-bottom: 1.5rem;">
+    <h2>Plugin Status</h2>
+    <dl>
+        <dt><strong>Contract</strong></dt>
+        <dd><code>@_snapshot.ContractName</code></dd>
+        <dt><strong>Assembly Path</strong></dt>
+        <dd><code>@_snapshot.PluginAssemblyPath</code></dd>
+        <dt><strong>Plugin ID</strong></dt>
+        <dd><code>@(_snapshot.PluginId ?? "(not loaded)")</code></dd>
+        <dt><strong>ALC Name</strong></dt>
+        <dd><code>@(_snapshot.LoadContextName ?? "(none)")</code></dd>
+        <dt><strong>Last Loaded (UTC)</strong></dt>
+        <dd>@(_snapshot.LastLoadedAt?.ToString("u") ?? "(never)")</dd>
+    </dl>
+</section>
+
+<section style="margin-bottom: 1.5rem;">
+    <h2>Discovered Types (@_snapshot.DiscoveredTypes.Count)</h2>
+    @if (_snapshot.DiscoveredTypes.Count == 0)
+    {
+        <p>None discovered.</p>
+    }
+    else
+    {
+        <ul>
+            @foreach (String typeName in _snapshot.DiscoveredTypes)
+            {
+                <li><code>@typeName</code></li>
+            }
+        </ul>
+    }
+</section>
+
+<section style="margin-bottom: 1.5rem;">
+    <h2>Plugin Component Assemblies (@_componentAssemblies.Count)</h2>
+    @if (_componentAssemblies.Count == 0)
+    {
+        <p>None loaded.</p>
+    }
+    else
+    {
+        <ul>
+            @foreach (String assemblyName in _componentAssemblies)
+            {
+                <li><code>@assemblyName</code></li>
+            }
+        </ul>
+    }
+</section>
+
+<section>
+    <h2>Mapped Endpoints (@_routes.Count)</h2>
+    @if (_routes.Count == 0)
+    {
+        <p>No endpoints mapped.</p>
+    }
+    else
+    {
+        <ul>
+            @foreach (String route in _routes)
+            {
+                <li><code>@route</code></li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    private PluginDebugSiteInfo _snapshot = new(String.Empty, String.Empty, null, null, [], null, null, 0, 0);
+    private IReadOnlyList<String> _componentAssemblies = [];
+    private IReadOnlyList<String> _routes = [];
+    private PluginDebugGcCheckResult? _gcResult;
+    private Boolean _isBusy;
+
+    protected override void OnInitialized()
+    {
+        RefreshData();
+        DebugState.Changed += HandleChanged;
+        PluginComponentAssemblies.Changed += HandleChanged;
+    }
+
+    private void RefreshData()
+    {
+        _snapshot = DebugState.GetSnapshot();
+        _componentAssemblies = PluginComponentAssemblies.Assemblies
+            .Select(assembly => assembly.GetName().Name ?? assembly.FullName ?? String.Empty)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToList();
+        _routes = EndpointDataSource.Endpoints
+            .OfType<RouteEndpoint>()
+            .Select(endpoint => endpoint.RoutePattern.RawText ?? endpoint.DisplayName ?? String.Empty)
+            .Where(route => !String.IsNullOrEmpty(route))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(route => route, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _isBusy = true;
+        try
+        {
+            await DebugState.ReloadAsync();
+        }
+        catch (Exception exception)
+        {
+            _ = exception;
+        }
+        finally
+        {
+            _isBusy = false;
+            RefreshData();
+        }
+    }
+
+    private void RunGcCheck()
+    {
+        _gcResult = DebugState.CheckGarbageCollection();
+        RefreshData();
+    }
+
+    private void HandleChanged()
+    {
+        _ = InvokeAsync(() =>
+        {
+            RefreshData();
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        DebugState.Changed -= HandleChanged;
+        PluginComponentAssemblies.Changed -= HandleChanged;
+    }
+}
