@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!--
+    SPIKE: prototype of the shell that would ship inside Mauren.Extensions.Plugins.Debugging.
+    It must live in its own assembly: MapRazorComponents<App>() scans App's assembly for @page components,
+    so putting App inside the plugin project would also map the plugin's inert Default-ALC copy.
+  -->
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Mauren.Extensions.Plugins.AspNetCore\Mauren.Extensions.Plugins.AspNetCore.csproj" />
+  </ItemGroup>
+
+</Project>

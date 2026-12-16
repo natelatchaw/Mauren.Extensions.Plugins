@@ -1,0 +1,9 @@
+body { margin: 0; font-family: system-ui, sans-serif; color: #1f2328; }
+.shell { display: flex; min-height: 100vh; }
+.shell-nav { width: 240px; padding: 1rem; background: #24292f; color: #f6f8fa; }
+.shell-nav h2 { font-size: 1rem; margin-top: 0; }
+.shell-nav h3 { font-size: .8rem; text-transform: uppercase; opacity: .7; margin-top: 1.5rem; }
+.shell-nav a { display: block; color: #9ecbff; padding: .2rem 0; text-decoration: none; }
+.shell-main { flex: 1; padding: 1.5rem 2rem; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid #d0d7de; padding: .3rem .6rem; text-align: left; font-size: .9rem; }

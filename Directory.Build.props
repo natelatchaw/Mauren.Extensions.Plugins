@@ -1,6 +1,5 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -9,11 +8,12 @@
     <!-- Package Identity & Discovery -->
     <PackageId>$(MSBuildProjectName)</PackageId>
     <Title>$(MSBuildProjectName)</Title>
-    <VersionPrefix>0.2.0</VersionPrefix>
+    <VersionPrefix>0.3.0</VersionPrefix>
     <Authors>Nathan Latchaw</Authors>
     <Company>Mauren</Company>
     <Product>$(MSBuildProjectName)</Product>
     <Copyright>Copyright (c) 2026 Nathan Latchaw</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageTags>plugins;extensions;dependency-injection;assemblyloadcontext;dotnet</PackageTags>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
 
@@ -29,6 +29,11 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <DebugType>embedded</DebugType>
+
+    <!-- Code Quality & Static Analysis -->
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <TreatWarningsAsErrors Condition="'$(ContinuousIntegrationBuild)' == 'true'">true</TreatWarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>

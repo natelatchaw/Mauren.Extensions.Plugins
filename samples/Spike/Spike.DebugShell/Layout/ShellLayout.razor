@@ -1,0 +1,30 @@
+@inherits LayoutComponentBase
+@inject ShellOptions Options
+@inject IPluginComponentAssemblies PluginAssemblies
+
+<div class="shell">
+    <aside class="shell-nav">
+        <h2>@Options.Title</h2>
+        <nav>
+            <a href="/_debug">Dashboard</a>
+            <h3>Plugin pages</h3>
+            @foreach (String route in GetPluginRoutes())
+            {
+                <a href="@route">@route</a>
+            }
+        </nav>
+    </aside>
+    <main class="shell-main">
+        @Body
+    </main>
+</div>
+
+@code {
+    private IEnumerable<String> GetPluginRoutes() =>
+        PluginAssemblies.Assemblies
+            .SelectMany((Assembly assembly) => assembly.GetExportedTypes())
+            .SelectMany((Type type) => type.GetCustomAttributes<RouteAttribute>())
+            .Select((RouteAttribute route) => route.Template)
+            .Distinct()
+            .Order();
+}

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <PackageDescription>Self-hosted F5 debug site and shell Razor Class Library for developing Mauren.Extensions.Plugins plugins.</PackageDescription>
+    <PackageTags>$(PackageTags);debugging;blazor;razor-components;aspnetcore</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mauren.Extensions.Plugins.AspNetCore\Mauren.Extensions.Plugins.AspNetCore.csproj" />
+    <ProjectReference Include="..\Mauren.Extensions.Plugins.Hosting\Mauren.Extensions.Plugins.Hosting.csproj" />
+    <ProjectReference Include="..\Mauren.Extensions.Plugins\Mauren.Extensions.Plugins.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="build\**" Pack="true" PackagePath="build\" />
+  </ItemGroup>
+
+</Project>

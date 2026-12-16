@@ -1,9 +1,18 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <PackageDescription>Microsoft.Extensions.Hosting integration for automatically starting and stopping IHostedService instances provided by loaded plugins.</PackageDescription>
     <PackageTags>$(PackageTags);hosting;hostedservice</PackageTags>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.*" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Mauren.Extensions.Plugins.Abstractions\Mauren.Extensions.Plugins.Abstractions.csproj" />

@@ -1,0 +1,27 @@
+@page "/spike"
+@inject GreetingService Greeting
+
+<PageTitle>Spike (SSR)</PageTitle>
+
+<h1 class="spike-title">@Greeting.Greet("static SSR page")</h1>
+
+<p>Component code is running in load context: <strong>@LoadContextName</strong></p>
+<p>Plugin service is running in load context: <strong>@Greeting.LoadContextName</strong></p>
+
+<p class="spike-marker">HOT RELOAD MARKER: v1</p>
+
+<figure>
+    <img src="_content/Spike.DebugSitePlugin/spike.svg" alt="RCL-style asset URL" width="64" height="64" />
+    <figcaption>RCL-style URL <code>_content/Spike.DebugSitePlugin/spike.svg</code></figcaption>
+</figure>
+<figure>
+    <img src="spike.svg" alt="App-root-style asset URL" width="64" height="64" />
+    <figcaption>App-root URL <code>spike.svg</code></figcaption>
+</figure>
+
+<p><a href="/spike/interactive">Interactive version</a> &middot; <a href="/spike/api/hello">Minimal API</a></p>
+
+@code {
+    private static String LoadContextName =>
+        AssemblyLoadContext.GetLoadContext(typeof(SpikePage).Assembly)?.Name ?? "?";
+}

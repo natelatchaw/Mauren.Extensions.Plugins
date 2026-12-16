@@ -1,15 +1,18 @@
-﻿using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Threading;
 using System.Threading.Tasks;
+using Mauren.Extensions.Plugins.Internal;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -21,7 +24,7 @@ namespace Mauren.Extensions.Plugins;
 /// <typeparam name="TContract">
 /// The plugin contract interface or base class type.
 /// </typeparam>
-internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
+internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsyncDisposable, IDisposable
 {
     /// <summary>
     /// The <see cref="ILogger{TCategoryName}"/> used to record operation logs.
@@ -33,6 +36,12 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
     /// instances.
     /// </summary>
     private readonly IPluginLoadContextFactory _pluginLoadContextFactory;
+
+    /// <summary>
+    /// Indicates whether <see cref="_pluginLoadContextFactory"/> is owned by this loader
+    /// and should be disposed during <see cref="IAsyncDisposable.DisposeAsync"/>.
+    /// </summary>
+    private readonly Boolean _ownsLoadContextFactory;
 
     /// <summary>
     /// The service responsible for discovering <see langword="type"/>s matching
@@ -68,7 +77,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
     private readonly ConcurrentDictionary<String, IPluginContext<TContract>> _registry = new();
 
     /// <inheritdoc/>
-    public IReadOnlyCollection<IPluginContext<TContract>> Plugins => _registry.Values.ToArray();
+    IReadOnlyCollection<IPluginContext<TContract>> IPluginLoader<TContract>.Plugins => [.. _registry.Values];
 
     /// <summary>
     /// Serializes load and unload operations (and their handler notifications), so that
@@ -77,9 +86,26 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <summary>
+    /// Per-plugin-ID gates serializing concurrent loads targeting the same plugin identifier
+    /// without blocking loads or unloads for unrelated plugins.
+    /// </summary>
+    ///
+    /// <remarks>
+    /// Lock order must always be per-ID gate before <see cref="_gate"/>.
+    /// Entries are never disposed because <see cref="SemaphoreSlim"/> holds no OS handle unless
+    /// <see cref="SemaphoreSlim.AvailableWaitHandle"/> is accessed.
+    /// </remarks>
+    private readonly ConcurrentDictionary<String, SemaphoreSlim> _loadGates = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Guards modifications of <see cref="_handlers"/>.
     /// </summary>
     private readonly Lock _handlersLock = new();
+
+    /// <summary>
+    /// Tracks whether this loader has already been disposed (<c>1</c> if disposed, <c>0</c> otherwise).
+    /// </summary>
+    private Int32 _disposed;
 
     /// <summary>
     /// The subscribed lifecycle handlers, in subscription order. The array is replaced, never
@@ -88,7 +114,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
     private volatile IPluginLifecycleHandler<TContract>[] _handlers = [];
 
     /// <inheritdoc/>
-    public IDisposable Subscribe(IPluginLifecycleHandler<TContract> handler)
+    IDisposable IPluginLoader<TContract>.Subscribe(IPluginLifecycleHandler<TContract> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
 
@@ -98,6 +124,13 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
         }
 
         return new Subscription(this, handler);
+    }
+
+    /// <inheritdoc/>
+    Boolean IPluginLoader<TContract>.TryGetPlugin(String id, [NotNullWhen(true)] out IPluginContext<TContract>? plugin)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        return _registry.TryGetValue(id, out plugin);
     }
 
     /// <summary>
@@ -175,6 +208,11 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
     /// <param name="serviceDescriptors">
     /// The collection of host service descriptors to propagate.
     /// </param>
+    ///
+    /// <param name="ownsLoadContextFactory">
+    /// <see langword="true"/> if this loader owns <paramref name="pluginLoadContextFactory"/>
+    /// and should dispose it on shutdown; otherwise, <see langword="false"/>.
+    /// </param>
     public PluginLoader(
         ILogger<PluginLoader<TContract>> logger,
         IPluginLoadContextFactory pluginLoadContextFactory,
@@ -182,10 +220,12 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
         IPluginContainerFactory pluginContainerFactory,
         IServiceRegistrationStrategy serviceRegistrationStrategy,
         IServiceProvider serviceProvider,
-        IEnumerable<ServiceDescriptor> serviceDescriptors)
+        IEnumerable<ServiceDescriptor> serviceDescriptors,
+        Boolean ownsLoadContextFactory = false)
     {
         _logger = logger;
         _pluginLoadContextFactory = pluginLoadContextFactory;
+        _ownsLoadContextFactory = ownsLoadContextFactory;
         _pluginTypeDiscoverer = pluginTypeDiscoverer;
         _pluginContainerFactory = pluginContainerFactory;
         _serviceRegistrationStrategy = serviceRegistrationStrategy;
@@ -194,84 +234,27 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
     }
 
     /// <inheritdoc/>
-    async Task<String> IPluginLoader.LoadAsync(IFileInfo file, CancellationToken cancellationToken)
+    Task<String> IPluginLoader.LoadAsync(IFileInfo file, CancellationToken cancellationToken)
     {
-        try
-        {
-            // Create a plugin context for the provided file (the slow part, so done outside the gate)
-            IPluginContext<TContract> context = CreatePluginContext(file);
+        ArgumentNullException.ThrowIfNull(file);
 
-            try
-            {
-                await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Cancelled before registration; release what was just created
-                await ReleaseAsync(context).ConfigureAwait(false);
-                throw;
-            }
-
-            try
-            {
-                // Add the plugin context to the registry, capturing any context it replaces
-                IPluginContext<TContract>? previous = null;
-                _registry.AddOrUpdate(context.Id, context, (String _, IPluginContext<TContract> existing) =>
-                {
-                    previous = existing;
-                    return context;
-                });
-
-                // If a plugin with the same id was already loaded (a reload), tear it down completely
-                // (unloading notification, provider disposal, load context unload) before announcing its replacement
-                if (previous is not null)
-                {
-                    if (_logger.IsEnabled(LogLevel.Information))
-                        _logger.Log(LogLevel.Information, "Replacing already loaded plugin '{id}'", context.Id);
-
-                    await TearDownAsync(previous, cancellationToken).ConfigureAwait(false);
-                }
-
-                // Notify the lifecycle handlers
-                foreach (IPluginLifecycleHandler<TContract> handler in _handlers)
-                {
-                    try
-                    {
-                        await handler.OnLoadedAsync(context, cancellationToken).ConfigureAwait(false);
-                    }
-                    catch (Exception exception)
-                    {
-                        if (_logger.IsEnabled(LogLevel.Error))
-                            _logger.Log(LogLevel.Error, exception, "A plugin lifecycle handler failed to handle the load of plugin '{id}'", context.Id);
-                    }
-                }
-
-                // Return a task with the plugin context's identifier
-                return context.Id;
-            }
-            finally
-            {
-                _gate.Release();
-            }
-        }
-        catch (Exception exception)
-        {
-            if (_logger.IsEnabled(LogLevel.Debug))
-                _logger.Log(LogLevel.Debug, exception, "Failed to load plugin context from candidate file '{fileName}'", file.Name);
-
-            // Throw
-            throw;
-        }
+        // Delegate call to LoadCoreAsync
+        return LoadCoreAsync(file, logicalId: null, cancellationToken);
     }
 
     /// <inheritdoc/>
     async Task IPluginLoader.UnloadAsync(String id, CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
         try
         {
             await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
                 // Try to remove the plugin context referenced by the provided id from the registry
                 if (_registry.TryRemove(id, out IPluginContext<TContract>? pluginContext) is false)
                     throw new InvalidOperationException($"Could not find registered plugin context '{id}'");
@@ -281,15 +264,437 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
             }
             finally
             {
-                _gate.Release();
+                ReleaseGateSafe();
             }
         }
         catch (Exception exception)
         {
-            if (_logger.IsEnabled(LogLevel.Warning))
-                _logger.Log(LogLevel.Warning, exception, "Failed to unload plugin context with id '{id}'", id);
+            Log.UnloadFailed(_logger, exception, id);
 
             throw;
+        }
+    }
+
+    /// <inheritdoc/>
+    async Task IPluginLoader.ScanAsync(IFileProvider fileProvider, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(fileProvider);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        // Get the directory contents from the file provider's root directory
+        IDirectoryContents directoryContents = fileProvider.GetDirectoryContents(String.Empty);
+
+        // If the file provider's root directory does not exist
+        if (!directoryContents.Exists)
+            throw new InvalidOperationException($"The provided {nameof(IFileProvider)} root directory does not exist.");
+
+        // Enumerate all subdirectories in the root directory
+        IEnumerable<IFileInfo> directories = directoryContents
+            // Filter to directory items
+            .Where(fileInfo => fileInfo.IsDirectory);
+
+        // Get the implementation as the interface
+        IPluginLoader pluginLoader = this;
+
+        // Iterate over enumerated directories
+        foreach (IFileInfo directory in directories)
+        {
+            // Throw an exception if cancellation was requested
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Get a task representing the directory scan operation
+            await pluginLoader.ScanAsync(fileProvider, directory.Name, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <inheritdoc/>
+    async Task IPluginLoader.ScanAsync(IFileProvider fileProvider, String subpath, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(fileProvider);
+        ArgumentNullException.ThrowIfNull(subpath);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        // Get the directory contents from the file provider at the provided subdirectory
+        IDirectoryContents directoryContents = fileProvider.GetDirectoryContents(subpath);
+
+        // If the file provider's subpath directory does not exist
+        if (!directoryContents.Exists)
+            throw new InvalidOperationException($"The provided {nameof(IFileProvider)} does not contain a directory named '{subpath}'");
+
+        using Activity? scanActivity = PluginDiagnostics.StartScanActivity(typeof(TContract).Name, subpath);
+        Log.ScanningDirectory(_logger, subpath, typeof(TContract).Name);
+
+        // Materialize non-directory files in the target directory
+        List<IFileInfo> directoryFiles = directoryContents
+            .Where(fileInfo => !fileInfo.IsDirectory)
+            .ToList();
+
+        // If the directory contains *.deps.json files (standard dotnet build/publish output),
+        // prefer only the matching entry-point *.dll files so dependency DLLs are not probed as plugins
+        HashSet<String> entryPointDlls = directoryFiles
+            .Where(fileInfo => fileInfo.Name.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase))
+            .Select(fileInfo => $"{fileInfo.Name[..^".deps.json".Length]}.dll")
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        IEnumerable<IFileInfo> files = entryPointDlls.Count > 0
+            ? directoryFiles.Where(fileInfo => entryPointDlls.Contains(fileInfo.Name))
+            : directoryFiles.Where(fileInfo => fileInfo.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
+
+        Int32 loadedCount = 0;
+
+        // Iterate over enumerated files
+        foreach (IFileInfo file in files)
+        {
+            // Throw an exception if cancellation was requested
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Generate a logical ID for the file
+            String logicalId = String.IsNullOrEmpty(subpath)
+                ? file.Name
+                : $"{subpath.TrimEnd('/', '\\')}/{file.Name}";
+
+            try
+            {
+                // Delegate call to LoadCoreAsync
+                await LoadCoreAsync(file, logicalId, cancellationToken).ConfigureAwait(false);
+                loadedCount++;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                Log.CandidateLoadFailedWarning(_logger, exception, file.Name);
+            }
+        }
+
+        Log.ScanCompleted(_logger, subpath, loadedCount);
+    }
+
+    /// <inheritdoc/>
+    async Task IPluginLoader.UnloadAllAsync(CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            await TearDownAllLockedAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <inheritdoc/>
+    async ValueTask IAsyncDisposable.DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await TearDownAllLockedAsync(CancellationToken.None).ConfigureAwait(false);
+
+            if (_ownsLoadContextFactory)
+            {
+                switch (_pluginLoadContextFactory)
+                {
+                    case IAsyncDisposable asyncDisposable:
+                        await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                        break;
+                    case IDisposable disposable:
+                        disposable.Dispose();
+                        break;
+                }
+            }
+
+            lock (_handlersLock)
+            {
+                _handlers = [];
+            }
+        }
+        finally
+        {
+            _gate.Release();
+            _gate.Dispose();
+        }
+    }
+
+    /// <inheritdoc/>
+    void IDisposable.Dispose()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        // Run on the thread pool so synchronous disposal cannot deadlock under a SynchronizationContext
+        Task.Run(() => (this as IAsyncDisposable).DisposeAsync().AsTask()).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Loads a plugin from <paramref name="file"/>, registers it under its resolved identifier
+    /// (falling back to <paramref name="logicalId"/> for non-physical providers), tears down any
+    /// replaced instance, and notifies subscribed lifecycle handlers.
+    /// </summary>
+    ///
+    /// <param name="file">
+    /// The assembly file info representing the plugin candidate.
+    /// </param>
+    ///
+    /// <param name="logicalId">
+    /// An optional logical identifier used when <paramref name="file"/> has no physical path,
+    /// such as a relative <c>subpath/filename</c> from a virtual <see cref="IFileProvider"/>.
+    /// </param>
+    ///
+    /// <param name="cancellationToken">
+    /// A token used to observe cancellation requests.
+    /// </param>
+    ///
+    /// <returns>
+    /// The identifier assigned to the loaded plugin context.
+    /// </returns>
+    private async Task<String> LoadCoreAsync(IFileInfo file, String? logicalId, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        String pluginId = GetPluginId(file, logicalId);
+        SemaphoreSlim loadGate = _loadGates.GetOrAdd(pluginId, static _ => new SemaphoreSlim(1, 1));
+
+        using Activity? activity = PluginDiagnostics.StartLoadActivity(typeof(TContract).Name, file.Name);
+        Int64 startTimestamp = Stopwatch.GetTimestamp();
+        TagList metricTags = PluginDiagnostics.CreateContractTags(typeof(TContract).Name);
+
+        try
+        {
+            await loadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                // Verify the PluginLoader has not been disposed
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+                // Create the PluginContext outside _gate so unrelated loads/unloads aren't blocked,
+                // while still serialized against concurrent loads for this same pluginId
+                PluginContext<TContract> pluginContext = CreatePluginContext(file, logicalId);
+                Boolean published = false;
+
+                try
+                {
+                    await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    await ReleaseAsync(pluginContext).ConfigureAwait(false);
+                    throw;
+                }
+
+                try
+                {
+                    // Verify the PluginLoader has not been disposed
+                    ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+                    Boolean replaced = false;
+
+                    // Remove and completely tear down any previous PluginContext before publishing replacement
+                    if (_registry.TryRemove(pluginContext.Id, out IPluginContext<TContract>? previous))
+                    {
+                        replaced = true;
+                        Log.ReplacingPlugin(_logger, pluginContext.Id);
+
+                        await TearDownAsync(previous, cancellationToken).ConfigureAwait(false);
+
+                        // Clear from async state machine so the unloaded ALC is not rooted during OnLoadedAsync
+                        // ReSharper disable once RedundantAssignment
+                        previous = null;
+                    }
+
+                    // Publish the replacement only after the old context is torn down
+                    _registry[pluginContext.Id] = pluginContext;
+                    PluginDiagnostics.LoadedPlugins.Add(1, metricTags);
+                    published = true;
+                    activity?.SetTag(PluginDiagnostics.Tags.Id, pluginContext.Id);
+                    activity?.SetTag(PluginDiagnostics.Tags.Replaced, replaced);
+
+                    // Notify lifecycle handlers
+                    foreach (IPluginLifecycleHandler<TContract> handler in _handlers)
+                    {
+                        try
+                        {
+                            await handler.OnLoadedAsync(pluginContext, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (Exception exception)
+                        {
+                            Log.LifecycleLoadHandlerFailed(_logger, exception, pluginContext.Id);
+                        }
+                    }
+
+                    return pluginContext.Id;
+                }
+                catch
+                {
+                    if (!published)
+                    {
+                        await ReleaseAsync(pluginContext).ConfigureAwait(false);
+                    }
+
+                    throw;
+                }
+                finally
+                {
+                    ReleaseGateSafe();
+                }
+            }
+            finally
+            {
+                loadGate.Release();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            PluginDiagnostics.LoadFailures.Add(1, metricTags);
+            activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+            Log.CandidateLoadFailedDebug(_logger, exception, file.Name);
+
+            throw;
+        }
+        finally
+        {
+            TimeSpan elapsed = Stopwatch.GetElapsedTime(startTimestamp);
+            PluginDiagnostics.LoadDurationMs.Record(elapsed.TotalMilliseconds, metricTags);
+        }
+    }
+
+    /// <summary>
+    /// Loads an <see cref="Assembly"/> via <see cref="_pluginLoadContextFactory"/>, discovers matching plugin
+    /// <see langword="type"/>s, and constructs an isolated
+    /// <see cref="IPluginContext{TContract}"/>.
+    /// </summary>
+    ///
+    /// <param name="file">
+    /// The assembly file info representing the plugin candidate.
+    /// </param>
+    ///
+    /// <param name="logicalId">
+    /// An optional logical identifier used when <paramref name="file"/> has no physical path.
+    /// </param>
+    ///
+    /// <returns>
+    /// An initialized <see cref="IPluginContext{TContract}"/> containing the plugin's
+    /// context and dependencies.
+    /// </returns>
+    ///
+    /// <exception cref="Exception">
+    /// Re-throws any exception encountered during type discovery or container creation
+    /// after safely unloading the <see cref="AssemblyLoadContext"/>.
+    /// </exception>
+    private PluginContext<TContract> CreatePluginContext(IFileInfo file, String? logicalId = null)
+    {
+        // Load the provided file and create an assembly load context
+        PluginLoadResult loadResult = _pluginLoadContextFactory.Load(file);
+        AssemblyLoadContext assemblyLoadContext = loadResult.Context;
+
+        // Define the service registration strategy
+        IServiceRegistrationStrategy strategy = _serviceRegistrationStrategy;
+
+        try
+        {
+            // Discover plugin types in the assembly load context
+            IReadOnlyCollection<Type> types = _pluginTypeDiscoverer.Discover(assemblyLoadContext);
+
+            // Create a service provider for the loaded assembly load context and contained types
+            IServiceProvider serviceProvider = _pluginContainerFactory.Create(assemblyLoadContext, types, strategy, _serviceProvider, _serviceDescriptors);
+
+            // Construct a new plugin context instance
+            PluginContext<TContract> pluginContext = new(GetPluginId(file, logicalId))
+            {
+                Types = types,
+                Context = assemblyLoadContext,
+                Provider = serviceProvider,
+                EntryAssembly = loadResult.EntryAssembly,
+                SourceFile = file,
+                LoadedAt = DateTimeOffset.UtcNow,
+            };
+
+            // Return the constructed plugin context instance
+            return pluginContext;
+        }
+        catch
+        {
+            // Unload the assembly load context
+            assemblyLoadContext.Unload();
+
+            // Re-throw exception
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Gets the identifier for the plugin loaded from the provided file. The full physical
+    /// path is used when available so plugins with the same file name in different directories
+    /// do not collide while reloading the same file is recognized. For non-physical files,
+    /// <paramref name="logicalId"/> is used before falling back to <see cref="IFileInfo.Name"/>.
+    /// </summary>
+    ///
+    /// <param name="file">
+    /// The assembly file info representing the plugin.
+    /// </param>
+    ///
+    /// <param name="logicalId">
+    /// An optional logical identifier (such as <c>subpath/filename</c>) used when
+    /// <paramref name="file"/> has no physical path.
+    /// </param>
+    ///
+    /// <returns>
+    /// The plugin's identifier.
+    /// </returns>
+    private static String GetPluginId(IFileInfo file, String? logicalId = null)
+    {
+        // If the file's physical path is available, return it
+        if (!String.IsNullOrEmpty(file.PhysicalPath))
+            return Path.GetFullPath(file.PhysicalPath);
+
+        // If the provided logical ID is available, return it
+        if (!String.IsNullOrEmpty(logicalId))
+            return logicalId;
+
+        return file.Name;
+    }
+
+    /// <summary>
+    /// Removes and tears down all currently registered plugin contexts. Must be called while
+    /// holding <see cref="_gate"/>.
+    /// </summary>
+    ///
+    /// <param name="cancellationToken">
+    /// A token passed on to teardown handlers and checked between plugins.
+    /// </param>
+    ///
+    /// <returns>
+    /// A <see cref="Task"/> that represents the asynchronous tear-down operation across all plugins.
+    /// </returns>
+    private async Task TearDownAllLockedAsync(CancellationToken cancellationToken)
+    {
+        foreach (String id in _registry.Keys.ToArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (_registry.TryRemove(id, out IPluginContext<TContract>? pluginContext))
+            {
+                await TearDownAsync(pluginContext, cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 
@@ -301,7 +706,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
     /// <remarks>
     /// Handlers are notified (and have finished handling the notification) before anything is
     /// disposed, so they can safely use the plugin's services while shutting down. The plugin
-    /// is always released, even if a handler fails or the operation was cancelled.
+    /// is always released, even if a handler fails or the operation was canceled.
     /// </remarks>
     ///
     /// <param name="pluginContext">
@@ -311,8 +716,15 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
     /// <param name="cancellationToken">
     /// A token passed on to the handlers.
     /// </param>
+    ///
+    /// <returns>
+    /// A <see cref="Task"/> that represents the asynchronous tear-down operation.
+    /// </returns>
     private async Task TearDownAsync(IPluginContext<TContract> pluginContext, CancellationToken cancellationToken)
     {
+        using Activity? activity = PluginDiagnostics.StartUnloadActivity(typeof(TContract).Name, pluginContext.Id);
+        TagList metricTags = PluginDiagnostics.CreateContractTags(typeof(TContract).Name);
+
         // Notify the lifecycle handlers in the reverse of the order they subscribed
         IPluginLifecycleHandler<TContract>[] handlers = _handlers;
         for (Int32 index = handlers.Length - 1; index >= 0; index--)
@@ -323,12 +735,12 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
             }
             catch (Exception exception)
             {
-                if (_logger.IsEnabled(LogLevel.Error))
-                    _logger.Log(LogLevel.Error, exception, "A plugin lifecycle handler failed to handle the unload of plugin '{id}'", pluginContext.Id);
+                Log.LifecycleUnloadHandlerFailed(_logger, exception, pluginContext.Id);
             }
         }
 
         await ReleaseAsync(pluginContext).ConfigureAwait(false);
+        PluginDiagnostics.LoadedPlugins.Add(-1, metricTags);
     }
 
     /// <summary>
@@ -338,6 +750,10 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
     /// <param name="pluginContext">
     /// The plugin context to release.
     /// </param>
+    ///
+    /// <returns>
+    /// A <see cref="Task"/> that represents the asynchronous release operation.
+    /// </returns>
     private static async Task ReleaseAsync(IPluginContext<TContract> pluginContext)
     {
         try
@@ -360,159 +776,19 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>
         }
     }
 
-    /// <inheritdoc/>
-    async Task IPluginLoader.ScanAsync(IFileProvider fileProvider, CancellationToken cancellationToken)
-    {
-        // Get the directory contents from the file provider's root directory
-        IDirectoryContents directoryContents = fileProvider.GetDirectoryContents(String.Empty);
-
-        // Enumerate all sub-directories in the root directory
-        IEnumerable<IFileInfo> directories = directoryContents
-            // Filter to directory items
-            .Where((IFileInfo fileInfo) => fileInfo.IsDirectory is true);
-
-        // Get the implementation as the interface
-        IPluginLoader pluginLoader = this;
-
-        // Iterate over enumerated directories
-        foreach (IFileInfo directory in directories)
-        {
-            // Get a task representing the directory scan operation
-            await pluginLoader.ScanAsync(fileProvider, directory.Name, cancellationToken);
-        }
-    }
-
-    /// <inheritdoc/>
-    async Task IPluginLoader.ScanAsync(IFileProvider fileProvider, String subpath, CancellationToken cancellationToken)
-    {
-        // Get the directory contents from the file provider at the provided sub-directory
-        IDirectoryContents directoryContents = fileProvider.GetDirectoryContents(subpath);
-
-        // If the file provider's subpath directory does not exist
-        if (directoryContents.Exists is false)
-            throw new InvalidOperationException($"The provided {nameof(IFileProvider)} does not contain a directory named '{subpath}'");
-
-        if (_logger.IsEnabled(LogLevel.Information))
-            _logger.Log(LogLevel.Information, "Scanning directory '{path}' for {contract} plugins", subpath, typeof(TContract).Name);
-
-        // Materialize non-directory files in the target directory
-        List<IFileInfo> directoryFiles = directoryContents
-            .Where((IFileInfo fileInfo) => fileInfo.IsDirectory is false)
-            .ToList();
-
-        // If the directory contains *.deps.json files (standard dotnet build/publish output),
-        // prefer only the matching entry-point *.dll files so dependency DLLs are not probed as plugins
-        HashSet<String> entryPointDlls = directoryFiles
-            .Where((IFileInfo fileInfo) => fileInfo.Name.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase))
-            .Select((IFileInfo fileInfo) => $"{fileInfo.Name[..^".deps.json".Length]}.dll")
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        IEnumerable<IFileInfo> files = entryPointDlls.Count > 0
-            ? directoryFiles.Where((IFileInfo fileInfo) => entryPointDlls.Contains(fileInfo.Name))
-            : directoryFiles.Where((IFileInfo fileInfo) => fileInfo.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
-
-        Int32 loadedCount = 0;
-
-        // Iterate over enumerated files
-        foreach (IFileInfo file in files)
-        {
-            // Throw an exception if cancellation was requested
-            cancellationToken.ThrowIfCancellationRequested();
-
-            try
-            {
-                // Get the implementation as the interface
-                IPluginLoader pluginLoader = this;
-
-                // Delegate call to LoadAsync
-                await pluginLoader.LoadAsync(file, cancellationToken);
-                loadedCount++;
-            }
-            catch (Exception exception)
-            {
-                if (_logger.IsEnabled(LogLevel.Warning))
-                    _logger.Log(LogLevel.Warning, exception, "Failed to load plugin context from candidate file '{fileName}'", file.Name);
-            }
-        }
-
-        if (_logger.IsEnabled(LogLevel.Information))
-            _logger.Log(LogLevel.Information, "Scanning directory '{path}' completed: discovered {count} contexts.", subpath, loadedCount);
-    }
-
     /// <summary>
-    /// Loads an <see cref="Assembly"/> from disk, discovers matching plugin
-    /// <see langword="type"/>s, and constructs an isolated
-    /// <see cref="IPluginContext{TContract}"/>.
+    /// Releases <see cref="_gate"/>, ignoring <see cref="ObjectDisposedException"/> if the loader
+    /// was concurrently disposed while an operation was unwinding.
     /// </summary>
-    ///
-    /// <param name="file">
-    /// The assembly file info representing the plugin candidate.
-    /// </param>
-    ///
-    /// <returns>
-    /// An initialized <see cref="IPluginContext{TContract}"/> containing the plugin's
-    /// context and dependencies.
-    /// </returns>
-    ///
-    /// <exception cref="Exception">
-    /// Re-throws any exception encountered during type discovery or container creation
-    /// after safely unloading the <see cref="AssemblyLoadContext"/>.
-    /// </exception>
-    private IPluginContext<TContract> CreatePluginContext(IFileInfo file)
+    private void ReleaseGateSafe()
     {
-        // Load the provided file and create an assembly load context
-        AssemblyLoadContext assemblyLoadContext = _pluginLoadContextFactory.Load(file);
-
-        // Define the service registration strategy
-        IServiceRegistrationStrategy strategy = _serviceRegistrationStrategy;
-
         try
         {
-            // Discover plugin types in the assembly load context
-            IReadOnlyCollection<Type> types = _pluginTypeDiscoverer.Discover(assemblyLoadContext);
-
-            // Create a service provider for the loaded assembly load context and contained types
-            IServiceProvider serviceProvider = _pluginContainerFactory.Create(assemblyLoadContext, types, strategy, _serviceProvider, _serviceDescriptors);
-
-            // Construct a new plugin context instance
-            PluginContext<TContract> pluginContext = new(GetPluginId(file))
-            {
-                Types = types,
-                Context = assemblyLoadContext,
-                Provider = serviceProvider
-            };
-
-            // Return the constructed plugin context instance
-            return pluginContext;
+            _gate.Release();
         }
-        catch
+        catch (ObjectDisposedException)
         {
-            // Unload the assembly load context
-            assemblyLoadContext.Unload();
-
-            // Re-throw exception
-            throw;
+            // DisposeAsync already released and disposed the gate
         }
-    }
-
-    /// <summary>
-    /// Gets the identifier for the plugin loaded from the provided file. The full physical
-    /// path is used, so plugins with the same file name in different directories do not
-    /// collide, while loading the same file again is recognized as a reload.
-    /// </summary>
-    ///
-    /// <param name="file">
-    /// The assembly file info representing the plugin.
-    /// </param>
-    ///
-    /// <returns>
-    /// The plugin's identifier.
-    /// </returns>
-    private static String GetPluginId(IFileInfo file)
-    {
-        // Fall back to the file name if no physical path is available
-        if (String.IsNullOrEmpty(file.PhysicalPath)) return file.Name;
-
-        return Path.GetFullPath(file.PhysicalPath);
     }
 }

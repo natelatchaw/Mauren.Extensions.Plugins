@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <PackageDescription>ASP.NET Core integration for dynamically registering and removing HTTP endpoints and Blazor Razor components exposed by loaded plugins.</PackageDescription>
+    <PackageTags>$(PackageTags);aspnetcore;endpoints;minimal-apis;blazor;razor-components</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mauren.Extensions.Plugins.Abstractions\Mauren.Extensions.Plugins.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>

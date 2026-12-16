@@ -1,0 +1,9 @@
+.spike-title {
+    color: rebeccapurple;
+}
+
+.spike-marker {
+    display: inline-block;
+    padding: .25rem .5rem;
+    border: 2px dashed rebeccapurple;
+}

@@ -1,0 +1,39 @@
+﻿@implements IDisposable
+@inject IPluginComponentAssemblies PluginComponentAssemblies
+@inject PluginDebugSiteOptions Options
+
+<Router AppAssembly="typeof(Routes).Assembly" AdditionalAssemblies="_additionalAssemblies">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="_layoutType" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="_layoutType">
+            <h1>Not found</h1>
+            <p>No route matched the requested path. Visit <a href="/_debug">/_debug</a> to inspect loaded plugin routes.</p>
+        </LayoutView>
+    </NotFound>
+</Router>
+
+@code {
+    private IReadOnlyCollection<Assembly> _additionalAssemblies = [];
+    private Type _layoutType = typeof(DebugLayout);
+
+    protected override void OnInitialized()
+    {
+        _layoutType = Options.LayoutType ?? typeof(DebugLayout);
+        _additionalAssemblies = PluginComponentAssemblies.Assemblies;
+        PluginComponentAssemblies.Changed += HandleAssembliesChanged;
+    }
+
+    private void HandleAssembliesChanged()
+    {
+        _additionalAssemblies = PluginComponentAssemblies.Assemblies;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        PluginComponentAssemblies.Changed -= HandleAssembliesChanged;
+    }
+}
