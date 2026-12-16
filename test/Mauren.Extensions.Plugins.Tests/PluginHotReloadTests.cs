@@ -2,6 +2,7 @@ using Mauren.Extensions.Plugins.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Primitives;
 
 namespace Mauren.Extensions.Plugins.Tests;
 
@@ -59,7 +60,8 @@ public sealed class PluginHotReloadTests
             TestPluginSources.SimplePlugin,
             subdirectory: "HotDelete",
             assemblyName: "HotDeletePlugin");
-        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        using PhysicalFileProvider innerProvider = workspace.CreateFileProvider();
+        using NotifyingFileProvider fileProvider = new(innerProvider);
 
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         builder.Services.AddPluginLoader<ITestPlugin>(options => options.UseInMemoryLoading(loadSymbols: false));
@@ -80,6 +82,7 @@ public sealed class PluginHotReloadTests
             Assert.IsTrue(await WaitUntilAsync(() => loader.Plugins.Count == 1, TimeSpan.FromSeconds(5)));
 
             File.Delete(compiled.DllPath);
+            fileProvider.NotifyChanged();
 
             Assert.IsTrue(
                 await WaitUntilAsync(() => loader.Plugins.Count == 0, TimeSpan.FromSeconds(5)),
@@ -105,5 +108,32 @@ public sealed class PluginHotReloadTests
         }
 
         return condition();
+    }
+
+    /// <summary>
+    /// Wraps an <see cref="IFileProvider"/> and exposes a deterministic change token so
+    /// hot-reload tests do not depend on Linux/container <c>inotify</c> timing.
+    /// </summary>
+    private sealed class NotifyingFileProvider(IFileProvider inner) : IFileProvider, IDisposable
+    {
+        private CancellationTokenSource _changeTokenSource = new();
+
+        public IDirectoryContents GetDirectoryContents(String subpath) => inner.GetDirectoryContents(subpath);
+
+        public IFileInfo GetFileInfo(String subpath) => inner.GetFileInfo(subpath);
+
+        public IChangeToken Watch(String filter) => new CancellationChangeToken(_changeTokenSource.Token);
+
+        public void NotifyChanged()
+        {
+            CancellationTokenSource previous = Interlocked.Exchange(ref _changeTokenSource, new CancellationTokenSource());
+            previous.Cancel();
+            previous.Dispose();
+        }
+
+        public void Dispose()
+        {
+            _changeTokenSource.Dispose();
+        }
     }
 }
