@@ -1,12 +1,12 @@
-﻿using Mauren.Extensions.Plugins.Internal;
-using Microsoft.Extensions.DependencyInjection;
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
-using Microsoft.Extensions.Logging;
+using System;
+using Mauren.Extensions.Plugins.Internal;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -190,12 +190,7 @@ internal sealed class PluginContainerFactory : IPluginContainerFactory
         }
         catch (Exception exception)
         {
-            if (logger.IsEnabled(LogLevel.Warning))
-            {
-                logger.Log(LogLevel.Warning, exception,
-                    "Skipping forwarded host singleton {ServiceType} because it could not be resolved.",
-                    key.ServiceType.FullName);
-            }
+            Log.ForwardedSingletonSkipped(logger, exception, key.ServiceType.FullName);
         }
     }
 
@@ -240,12 +235,7 @@ internal sealed class PluginContainerFactory : IPluginContainerFactory
         // Ignore non-keyed service provider
         if (serviceProvider is not IKeyedServiceProvider keyedServiceProvider)
         {
-            if (logger.IsEnabled(LogLevel.Warning))
-            {
-                logger.Log(LogLevel.Warning,
-                    "Skipping forwarded keyed host singleton {ServiceType} (key: {ServiceKey}) because the host provider does not implement IKeyedServiceProvider.",
-                    key.ServiceType.FullName, key.ServiceKey);
-            }
+            Log.ForwardedKeyedSingletonProviderUnsupported(logger, key.ServiceType.FullName, key.ServiceKey);
 
             return;
         }
@@ -274,12 +264,7 @@ internal sealed class PluginContainerFactory : IPluginContainerFactory
         }
         catch (Exception exception)
         {
-            if (logger.IsEnabled(LogLevel.Warning))
-            {
-                logger.Log(LogLevel.Warning, exception,
-                    "Skipping forwarded keyed host singleton {ServiceType} (key: {ServiceKey}) because it could not be resolved.",
-                    key.ServiceType.FullName, key.ServiceKey);
-            }
+            Log.ForwardedKeyedSingletonSkipped(logger, exception, key.ServiceType.FullName, key.ServiceKey);
         }
     }
 

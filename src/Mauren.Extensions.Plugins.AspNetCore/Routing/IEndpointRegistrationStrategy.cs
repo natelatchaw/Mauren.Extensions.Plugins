@@ -1,5 +1,5 @@
-using Microsoft.AspNetCore.Routing;
 using System;
+using Microsoft.AspNetCore.Routing;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
 

@@ -1,8 +1,8 @@
-﻿using Microsoft.Extensions.FileProviders;
-using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.Loader;
+using System;
+using Microsoft.Extensions.FileProviders;
 
 namespace Mauren.Extensions.Plugins;
 

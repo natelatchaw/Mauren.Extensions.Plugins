@@ -166,7 +166,7 @@ internal sealed class TestPluginWorkspace : IDisposable
         }
     }
 
-    private static IReadOnlyList<MetadataReference> LoadMetadataReferences()
+    private static MetadataReference[] LoadMetadataReferences()
     {
         HashSet<String> paths = new(StringComparer.OrdinalIgnoreCase);
 

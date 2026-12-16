@@ -42,6 +42,9 @@ jobs:
       - name: Restore Dependencies
         run: dotnet restore "${{ env.SOLUTION }}"
 
+      - name: Verify Code Formatting
+        run: dotnet format "${{ env.SOLUTION }}" --verify-no-changes --no-restore
+
       - name: Build Solution
         run: dotnet build "${{ env.SOLUTION }}" --configuration "${{ env.CONFIGURATION }}" --no-restore ${{ steps.version.outputs.arg }} -p:RepositoryUrl="https://github.com/${{ github.repository }}.git"
 

@@ -1,7 +1,7 @@
+using System.Reflection;
+using System;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using System;
-using System.Reflection;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
 

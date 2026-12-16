@@ -1,11 +1,11 @@
-using System;
 using System.Collections.Generic;
-using Mauren.Extensions.Plugins;
+using System;
 using Mauren.Extensions.Plugins.AspNetCore;
+using Mauren.Extensions.Plugins;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 // ReSharper disable once CheckNamespace - IEndpointConventionBuilder extensions

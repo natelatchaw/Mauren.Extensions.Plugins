@@ -1,9 +1,15 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <RootNamespace>Mauren.Extensions.Plugins</RootNamespace>
     <PackageDescription>Core contracts and lifecycle abstractions for the Mauren.Extensions.Plugins extensible plugin engine.</PackageDescription>
     <PackageTags>$(PackageTags);abstractions</PackageTags>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.*" />
+    <PackageReference Include="Microsoft.Extensions.FileProviders.Abstractions" Version="10.0.*" />
+  </ItemGroup>
 
 </Project>

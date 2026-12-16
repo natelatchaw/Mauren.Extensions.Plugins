@@ -13,3 +13,6 @@ dotnet_style_predefined_type_for_locals_parameters_members = false:suggestion
 
 # Use CLR type names for member access (e.g., Int32.MaxValue)
 dotnet_style_predefined_type_for_member_access = false:suggestion
+
+# Keep System.* using directives before other namespaces
+dotnet_sort_system_directives_first = true:suggestion

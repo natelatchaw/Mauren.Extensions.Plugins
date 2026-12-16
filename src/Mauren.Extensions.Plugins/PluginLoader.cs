@@ -1,16 +1,18 @@
-﻿using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
-using System.Threading;
 using System.Threading.Tasks;
+using System.Threading;
+using Mauren.Extensions.Plugins.Internal;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -111,7 +113,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     /// </summary>
     private volatile IPluginLifecycleHandler<TContract>[] _handlers = [];
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     IDisposable IPluginLoader<TContract>.Subscribe(IPluginLifecycleHandler<TContract> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
@@ -124,7 +126,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         return new Subscription(this, handler);
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     Boolean IPluginLoader<TContract>.TryGetPlugin(String id, [NotNullWhen(true)] out IPluginContext<TContract>? plugin)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -267,8 +269,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         }
         catch (Exception exception)
         {
-            if (_logger.IsEnabled(LogLevel.Warning))
-                _logger.Log(LogLevel.Warning, exception, "Failed to unload plugin context with id '{id}'", id);
+            Log.UnloadFailed(_logger, exception, id);
 
             throw;
         }
@@ -320,11 +321,8 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         if (!directoryContents.Exists)
             throw new InvalidOperationException($"The provided {nameof(IFileProvider)} does not contain a directory named '{subpath}'");
 
-        if (_logger.IsEnabled(LogLevel.Information))
-        {
-            _logger.Log(LogLevel.Information, "Scanning directory '{path}' for {contract} plugins", subpath,
-                typeof(TContract).Name);
-        }
+        using Activity? scanActivity = PluginDiagnostics.StartScanActivity(typeof(TContract).Name, subpath);
+        Log.ScanningDirectory(_logger, subpath, typeof(TContract).Name);
 
         // Materialize non-directory files in the target directory
         List<IFileInfo> directoryFiles = directoryContents
@@ -367,13 +365,11 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
             }
             catch (Exception exception)
             {
-                if (_logger.IsEnabled(LogLevel.Warning))
-                    _logger.Log(LogLevel.Warning, exception, "Failed to load plugin context from candidate file '{fileName}'", file.Name);
+                Log.CandidateLoadFailedWarning(_logger, exception, file.Name);
             }
         }
 
-        if (_logger.IsEnabled(LogLevel.Information))
-            _logger.Log(LogLevel.Information, "Scanning directory '{path}' completed: discovered {count} contexts.", subpath, loadedCount);
+        Log.ScanCompleted(_logger, subpath, loadedCount);
     }
 
     /// <inheritdoc/>
@@ -432,7 +428,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         }
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     void IDisposable.Dispose()
     {
         if (Volatile.Read(ref _disposed) != 0)
@@ -473,6 +469,10 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         String pluginId = GetPluginId(file, logicalId);
         SemaphoreSlim loadGate = _loadGates.GetOrAdd(pluginId, static _ => new SemaphoreSlim(1, 1));
 
+        using Activity? activity = PluginDiagnostics.StartLoadActivity(typeof(TContract).Name, file.Name);
+        Int64 startTimestamp = Stopwatch.GetTimestamp();
+        TagList metricTags = PluginDiagnostics.CreateContractTags(typeof(TContract).Name);
+
         try
         {
             await loadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -484,7 +484,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
 
                 // Create the PluginContext outside _gate so unrelated loads/unloads aren't blocked,
                 // while still serialized against concurrent loads for this same pluginId
-                IPluginContext<TContract> pluginContext = CreatePluginContext(file, logicalId);
+                PluginContext<TContract> pluginContext = CreatePluginContext(file, logicalId);
                 Boolean published = false;
 
                 try
@@ -502,14 +502,13 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
                     // Verify the PluginLoader has not been disposed
                     ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
+                    Boolean replaced = false;
+
                     // Remove and completely tear down any previous PluginContext before publishing replacement
                     if (_registry.TryRemove(pluginContext.Id, out IPluginContext<TContract>? previous))
                     {
-                        if (_logger.IsEnabled(LogLevel.Information))
-                        {
-                            _logger.Log(LogLevel.Information, "Replacing already loaded plugin '{id}'",
-                                pluginContext.Id);
-                        }
+                        replaced = true;
+                        Log.ReplacingPlugin(_logger, pluginContext.Id);
 
                         await TearDownAsync(previous, cancellationToken).ConfigureAwait(false);
 
@@ -520,7 +519,10 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
 
                     // Publish the replacement only after the old context is torn down
                     _registry[pluginContext.Id] = pluginContext;
+                    PluginDiagnostics.LoadedPlugins.Add(1, metricTags);
                     published = true;
+                    activity?.SetTag(PluginDiagnostics.Tags.Id, pluginContext.Id);
+                    activity?.SetTag(PluginDiagnostics.Tags.Replaced, replaced);
 
                     // Notify lifecycle handlers
                     foreach (IPluginLifecycleHandler<TContract> handler in _handlers)
@@ -531,12 +533,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
                         }
                         catch (Exception exception)
                         {
-                            if (_logger.IsEnabled(LogLevel.Error))
-                            {
-                                _logger.Log(LogLevel.Error, exception,
-                                    "A plugin lifecycle handler failed to handle the load of plugin '{id}'",
-                                    pluginContext.Id);
-                            }
+                            Log.LifecycleLoadHandlerFailed(_logger, exception, pluginContext.Id);
                         }
                     }
 
@@ -567,13 +564,16 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
         }
         catch (Exception exception)
         {
-            if (_logger.IsEnabled(LogLevel.Debug))
-            {
-                _logger.Log(LogLevel.Debug, exception, "Failed to load plugin context from candidate file '{fileName}'",
-                    file.Name);
-            }
+            PluginDiagnostics.LoadFailures.Add(1, metricTags);
+            activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+            Log.CandidateLoadFailedDebug(_logger, exception, file.Name);
 
             throw;
+        }
+        finally
+        {
+            TimeSpan elapsed = Stopwatch.GetElapsedTime(startTimestamp);
+            PluginDiagnostics.LoadDurationMs.Record(elapsed.TotalMilliseconds, metricTags);
         }
     }
 
@@ -600,7 +600,7 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     /// Re-throws any exception encountered during type discovery or container creation
     /// after safely unloading the <see cref="AssemblyLoadContext"/>.
     /// </exception>
-    private IPluginContext<TContract> CreatePluginContext(IFileInfo file, String? logicalId = null)
+    private PluginContext<TContract> CreatePluginContext(IFileInfo file, String? logicalId = null)
     {
         // Load the provided file and create an assembly load context
         PluginLoadResult loadResult = _pluginLoadContextFactory.Load(file);
@@ -722,6 +722,9 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
     /// </returns>
     private async Task TearDownAsync(IPluginContext<TContract> pluginContext, CancellationToken cancellationToken)
     {
+        using Activity? activity = PluginDiagnostics.StartUnloadActivity(typeof(TContract).Name, pluginContext.Id);
+        TagList metricTags = PluginDiagnostics.CreateContractTags(typeof(TContract).Name);
+
         // Notify the lifecycle handlers in the reverse of the order they subscribed
         IPluginLifecycleHandler<TContract>[] handlers = _handlers;
         for (Int32 index = handlers.Length - 1; index >= 0; index--)
@@ -732,12 +735,12 @@ internal sealed class PluginLoader<TContract> : IPluginLoader<TContract>, IAsync
             }
             catch (Exception exception)
             {
-                if (_logger.IsEnabled(LogLevel.Error))
-                    _logger.Log(LogLevel.Error, exception, "A plugin lifecycle handler failed to handle the unload of plugin '{id}'", pluginContext.Id);
+                Log.LifecycleUnloadHandlerFailed(_logger, exception, pluginContext.Id);
             }
         }
 
         await ReleaseAsync(pluginContext).ConfigureAwait(false);
+        PluginDiagnostics.LoadedPlugins.Add(-1, metricTags);
     }
 
     /// <summary>

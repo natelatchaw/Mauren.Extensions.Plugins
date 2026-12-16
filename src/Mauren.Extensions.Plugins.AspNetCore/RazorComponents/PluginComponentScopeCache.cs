@@ -1,7 +1,7 @@
-using System;
 using System.Collections.Generic;
-using System.Threading;
 using System.Threading.Tasks;
+using System.Threading;
+using System;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -32,7 +32,7 @@ internal sealed class PluginComponentScopeCache : IAsyncDisposable, IDisposable
     /// <summary>
     /// Synchronizes access to <see cref="_scopes"/> and <see cref="_disposed"/>.
     /// </summary>
-    private readonly Lock _lock;
+    private readonly Lock _lock = new();
 
     /// <summary>
     /// Cached plugin scopes and composite providers keyed by plugin root <see cref="IServiceProvider"/> identity.
@@ -70,7 +70,6 @@ internal sealed class PluginComponentScopeCache : IAsyncDisposable, IDisposable
         _hostScopeServices = hostScopeServices;
         _registry = registry;
         _logger = logger;
-        _lock = new Lock();
 
         _registry.RegisterScopeCache(this);
     }
@@ -98,6 +97,8 @@ internal sealed class PluginComponentScopeCache : IAsyncDisposable, IDisposable
             {
                 return;
             }
+
+            PluginAspNetCoreDiagnostics.ActiveComponentScopes.Add(-1);
         }
 
         try
@@ -106,11 +107,7 @@ internal sealed class PluginComponentScopeCache : IAsyncDisposable, IDisposable
         }
         catch (Exception exception)
         {
-            if (_logger.IsEnabled(LogLevel.Debug))
-            {
-                _logger.Log(LogLevel.Debug, exception,
-                    "Failed to asynchronously dispose an evicted plugin component service scope.");
-            }
+            Log.EvictedComponentScopeDisposeAsyncFailed(_logger, exception);
         }
     }
 
@@ -142,11 +139,12 @@ internal sealed class PluginComponentScopeCache : IAsyncDisposable, IDisposable
             AsyncServiceScope pluginScope = pluginRootProvider.CreateAsyncScope();
             CompositeServiceProvider compositeProvider = new(_hostScopeServices, pluginScope.ServiceProvider);
             _scopes[pluginRootProvider] = new ScopedPluginEntry(pluginScope, compositeProvider);
+            PluginAspNetCoreDiagnostics.ActiveComponentScopes.Add(1);
             return compositeProvider;
         }
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     async ValueTask IAsyncDisposable.DisposeAsync()
     {
         List<ScopedPluginEntry>? entriesToDispose = DetachScopes();
@@ -165,16 +163,12 @@ internal sealed class PluginComponentScopeCache : IAsyncDisposable, IDisposable
             {
                 // A plugin may have already been unloaded while a circuit was still open;
                 // ensure remaining scopes still dispose cleanly
-                if (_logger.IsEnabled(LogLevel.Debug))
-                {
-                    _logger.Log(LogLevel.Debug, exception,
-                        "Failed to asynchronously dispose a cached plugin component service scope.");
-                }
+                Log.CachedComponentScopeDisposeAsyncFailed(_logger, exception);
             }
         }
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     void IDisposable.Dispose()
     {
         List<ScopedPluginEntry>? entriesToDispose = DetachScopes();
@@ -191,10 +185,7 @@ internal sealed class PluginComponentScopeCache : IAsyncDisposable, IDisposable
             }
             catch (Exception exception)
             {
-                if (_logger.IsEnabled(LogLevel.Debug))
-                {
-                    _logger.Log(LogLevel.Debug, exception, "Failed to dispose a cached plugin component service scope.");
-                }
+                Log.CachedComponentScopeDisposeFailed(_logger, exception);
             }
         }
     }
@@ -223,6 +214,7 @@ internal sealed class PluginComponentScopeCache : IAsyncDisposable, IDisposable
             if (_scopes.Count > 0)
             {
                 entries = [.. _scopes.Values];
+                PluginAspNetCoreDiagnostics.ActiveComponentScopes.Add(-entries.Count);
                 _scopes.Clear();
             }
         }

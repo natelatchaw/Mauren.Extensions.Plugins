@@ -7,6 +7,7 @@
     <File Path="Directory.Build.props" />
     <File Path="docs/architecture.md" />
     <File Path="global.json" />
+    <File Path="PROTOCOL.md" />
     <File Path="README.md" />
     <File Path="ROADMAP.md" />
   </Folder>

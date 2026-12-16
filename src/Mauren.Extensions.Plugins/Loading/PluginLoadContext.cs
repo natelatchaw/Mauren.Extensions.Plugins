@@ -1,5 +1,5 @@
-﻿using System;
 using System.Reflection;
+using System;
 
 namespace Mauren.Extensions.Plugins.Internal;
 
@@ -36,6 +36,6 @@ internal sealed class PluginLoadContext : PluginLoadContextBase
         ArgumentException.ThrowIfNullOrEmpty(assemblyPath);
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     protected override Assembly LoadFromResolvedPath(String assemblyPath) => LoadFromAssemblyPath(assemblyPath);
 }

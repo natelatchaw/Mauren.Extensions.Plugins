@@ -1,13 +1,13 @@
-﻿using Mauren.Extensions.Plugins;
+using System.Collections.Generic;
+using System;
 using Mauren.Extensions.Plugins.Internal;
+using Mauren.Extensions.Plugins;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using System;
-using System.Collections.Generic;
 
 // ReSharper disable once CheckNamespace - Dependency Injection extensions
 namespace Microsoft.Extensions.DependencyInjection;
@@ -438,17 +438,17 @@ public static class PluginServiceCollectionExtensions
         {
             // Configuration
             IConfiguration hostConfiguration = hostProvider.GetService<IConfiguration>() ?? configuration;
-            descriptors.Add(ServiceDescriptor.Singleton(typeof(IConfiguration), hostConfiguration));
+            descriptors.Add(ServiceDescriptor.Singleton<IConfiguration>(hostConfiguration));
 
             // Logging (ILoggerFactory + ILogger<T>)
             ILoggerFactory loggerFactory = hostProvider.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance;
-            descriptors.Add(ServiceDescriptor.Singleton(typeof(ILoggerFactory), loggerFactory));
+            descriptors.Add(ServiceDescriptor.Singleton<ILoggerFactory>(loggerFactory));
             descriptors.Add(ServiceDescriptor.Singleton(typeof(ILogger<>), typeof(Logger<>)));
 
             // Host environment, if running under a Generic Host
             if (hostProvider.GetService<IHostEnvironment>() is { } hostEnvironment)
             {
-                descriptors.Add(ServiceDescriptor.Singleton(typeof(IHostEnvironment), hostEnvironment));
+                descriptors.Add(ServiceDescriptor.Singleton<IHostEnvironment>(hostEnvironment));
             }
 
             // Options infrastructure (IOptions<T>, IOptionsSnapshot<T>, IOptionsMonitor<T>, etc.)
@@ -483,12 +483,7 @@ public static class PluginServiceCollectionExtensions
                 }
                 catch (Exception exception)
                 {
-                    if (logger.IsEnabled(LogLevel.Warning))
-                    {
-                        logger.Log(LogLevel.Warning, exception,
-                            "Skipping forwarded host service {ServiceType} because fallback resolution failed.",
-                            serviceType.FullName);
-                    }
+                    Log.ForwardedServiceFallbackFailed(logger, exception, serviceType.FullName);
                 }
             }
         }
@@ -523,12 +518,7 @@ public static class PluginServiceCollectionExtensions
                 }
                 catch (Exception exception)
                 {
-                    if (logger.IsEnabled(LogLevel.Warning))
-                    {
-                        logger.Log(LogLevel.Warning, exception,
-                            "Skipping forwarded keyed host service {ServiceType} (key: {ServiceKey}) because fallback resolution failed.",
-                            serviceType.FullName, serviceKey);
-                    }
+                    Log.ForwardedKeyedServiceFallbackFailed(logger, exception, serviceType.FullName, serviceKey);
                 }
             }
         }

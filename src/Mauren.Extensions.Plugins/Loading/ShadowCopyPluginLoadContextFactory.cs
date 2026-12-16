@@ -1,8 +1,10 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Threading;
 using Mauren.Extensions.Plugins.Internal;
 using Microsoft.Extensions.FileProviders;
 
@@ -41,6 +43,11 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
     private readonly PluginAssemblySharingOptions? _sharingOptions;
 
     /// <summary>
+    /// Tracks whether this factory has been disposed (<c>0</c> = active, <c>1</c> = disposed).
+    /// </summary>
+    private Int32 _disposed;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="ShadowCopyPluginLoadContextFactory"/> class.
     /// </summary>
     ///
@@ -62,11 +69,17 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
         _sessionDirectory = Path.Combine(_baseDirectory, $"{Environment.ProcessId}_{Guid.NewGuid():N}");
         _copySubdirectories = effective.CopySubdirectories;
         _sharingOptions = sharingOptions;
+
+        if (effective.CleanStaleSessionsOnStartup)
+        {
+            CleanStaleSessions();
+        }
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     public PluginLoadResult Load(IFileInfo fileInfo)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(fileInfo);
 
         if (String.IsNullOrEmpty(fileInfo.PhysicalPath))
@@ -109,9 +122,14 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
         }
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         SweepPendingDeletions();
         TryDeleteDirectory(_sessionDirectory);
     }
@@ -135,6 +153,11 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
 
         foreach (String sourceFile in Directory.EnumerateFiles(sourceDirectory))
         {
+            if ((File.GetAttributes(sourceFile) & FileAttributes.ReparsePoint) != 0)
+            {
+                continue;
+            }
+
             String destinationFile = Path.Combine(destinationDirectory, Path.GetFileName(sourceFile));
             File.Copy(sourceFile, destinationFile, overwrite: true);
 
@@ -154,6 +177,11 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
         foreach (String subdirectory in Directory.EnumerateDirectories(sourceDirectory))
         {
             String fullSubdirectory = Path.GetFullPath(subdirectory);
+
+            if ((File.GetAttributes(fullSubdirectory) & FileAttributes.ReparsePoint) != 0)
+            {
+                continue;
+            }
 
             // Prevent infinite recursion if BaseDirectory was placed inside the plugin directory tree
             if (fullSubdirectory.Equals(_baseDirectory, StringComparison.OrdinalIgnoreCase) ||
@@ -187,6 +215,68 @@ public sealed class ShadowCopyPluginLoadContextFactory : IPluginLoadContextFacto
                 // Still locked by an uncollected ALC; retry on a later sweep or Dispose
                 _pendingDeletions.Enqueue(directory);
             }
+        }
+    }
+
+    /// <summary>
+    /// Best-effort deletes <c>{processId}_{guid}</c> session directories under <see cref="_baseDirectory"/>
+    /// whose owning process is no longer running.
+    /// </summary>
+    private void CleanStaleSessions()
+    {
+        if (!Directory.Exists(_baseDirectory))
+        {
+            return;
+        }
+
+        foreach (String directory in Directory.EnumerateDirectories(_baseDirectory))
+        {
+            String folderName = Path.GetFileName(directory);
+            Int32 separatorIndex = folderName.IndexOf('_');
+            if (separatorIndex <= 0)
+            {
+                continue;
+            }
+
+            if (!Int32.TryParse(folderName.AsSpan(0, separatorIndex), out Int32 processId) || processId <= 0)
+            {
+                continue;
+            }
+
+            if (processId == Environment.ProcessId || IsProcessRunning(processId))
+            {
+                continue;
+            }
+
+            TryDeleteDirectory(directory);
+        }
+    }
+
+    /// <summary>
+    /// Determines whether a process with the specified <paramref name="processId"/> is currently running.
+    /// </summary>
+    ///
+    /// <param name="processId">
+    /// The operating system process identifier to probe.
+    /// </param>
+    ///
+    /// <returns>
+    /// <see langword="true"/> if the process exists and has not exited; otherwise, <see langword="false"/>.
+    /// </returns>
+    private static Boolean IsProcessRunning(Int32 processId)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(processId);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
         }
     }
 

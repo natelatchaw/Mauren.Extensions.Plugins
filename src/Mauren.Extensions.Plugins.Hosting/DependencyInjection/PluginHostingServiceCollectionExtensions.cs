@@ -1,6 +1,6 @@
-﻿using Mauren.Extensions.Plugins.Hosting;
-using Microsoft.Extensions.Hosting;
 using System;
+using Mauren.Extensions.Plugins.Hosting;
+using Microsoft.Extensions.Hosting;
 
 // ReSharper disable once CheckNamespace - Dependency Injection extensions
 namespace Microsoft.Extensions.DependencyInjection;

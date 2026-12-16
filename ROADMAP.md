@@ -2,31 +2,14 @@
 
 > **Repository Baseline (as of audit)**
 > - **Branch:** `feat/razor-config-and-clean-unloading`
-> - **Version:** `0.3.0` | **TFM:** `net11.0` | **Build:** Clean (0 warnings) | **Tests:** 107 / 107 passing
-> - **Packages:** `Mauren.Extensions.Plugins.Abstractions`, `Mauren.Extensions.Plugins`, `Mauren.Extensions.Plugins.Hosting`, `Mauren.Extensions.Plugins.Endpoints`
+> - **Version:** `0.3.0` | **TFM:** `net10.0;net11.0` (`AspNetCore`: `net11.0`) | **Build:** Clean (0 warnings) | **Tests:** 146 / 146 passing
+> - **Packages:** `Mauren.Extensions.Plugins.Abstractions`, `Mauren.Extensions.Plugins`, `Mauren.Extensions.Plugins.Hosting`, `Mauren.Extensions.Plugins.AspNetCore`
+>
+> **Versioned Roadmaps Convention:** Root `ROADMAP.md` tracks the active release (`v0.3.0`). Past releases: [`v0.1.0`](docs/roadmaps/v0.1.0.md), [`v0.2.0`](docs/roadmaps/v0.2.0.md). Next release: [`v0.4.0`](docs/roadmaps/v0.4.0.md). On release, archive this file to `docs/roadmaps/v0.3.0.md` and promote `docs/roadmaps/v0.4.0.md` to `ROADMAP.md`.
 
 ---
 
-## How to Use This Document (Human + AI Orchestrator Protocol)
-
-This roadmap is structured for **AI-assisted mentored engineering**—not blind code generation.
-
-### Instructions for the AI Orchestrator
-When the human references any item ID (for example, *"Let's work through `BUG-01`"* or *"Walk me through `FEAT-01`"*):
-1. **Default to Coach / Architect Mode:** Do **not** directly edit source files unless the human explicitly asks you to apply changes.
-2. **Teach the *Why* First:** Explain the underlying .NET / ASP.NET Core mechanism, invariants, failure modes, and architectural trade-offs behind the item.
-3. **Propose an Idiomatic Design:** Present 1–2 concrete design approaches with concise, well-commented code samples and highlight pitfalls (concurrency, GC roots, DI lifetimes, API ergonomics).
-4. **Guide Implementation & Verification:** Break the implementation into small, reviewable steps and specify exact unit/integration tests the human should write to prove correctness.
-5. **Respect Solution Conventions:**
-   - Use explicit CLR type names (`String`, `Int32`, `Boolean`, `Object`, `Byte`)—never `var` or C# keyword aliases (`string`, `int`, `bool`) outside raw test string literals (see `.editorconfig`).
-   - Use explicitly typed lambda parameters (e.g., `(Assembly assembly) => ...`).
-   - Use `ConfigureAwait(false)` on all library `await` calls.
-   - Maintain full XML documentation (`<summary>`, `<param>`, `<returns>`, `<remarks>`) on both `public` and `internal` members (and never reference `internal` types from `public` XML docs).
-   - Keep `AssemblyLoadContext` collectibility intact: never introduce strong static/host references to plugin `Type`, `Assembly`, `IServiceProvider`, or delegate instances.
-
-### Instructions for the Human
-- Pick an item ID from the **Master Index** or follow the **Recommended Weekly Plan**.
-- Check off `[x]` items as you finish them and keep any design decisions noted under the relevant item so future AI sessions stay aligned.
+> **Workflow Protocol:** See [`PROTOCOL.md`](PROTOCOL.md) for how to use this roadmap with an AI orchestrator.
 
 ---
 
@@ -60,13 +43,13 @@ Work in this order to avoid reworking code twice (especially before Step 3 Dynam
    - [x] `ARCH-05`
    - [x] `ARCH-06`
    - [x] `TEST-01`
-5. [ ] **Day 5 — Feature Delivery & Hardening:**
-   - [ ] `FEAT-01` (Step 3: Dynamic Static Assets & Scoped CSS)
-   - [ ] `BUG-08`
+5. [x] **Day 5 — Feature Delivery & Hardening:**
+   - [x] `FEAT-01` (Step 3: Dynamic Static Assets & Scoped CSS)
+   - [x] `BUG-08`
    - [x] `BUG-09`
-   - [ ] `DEVX-01`
-   - [ ] `DEVX-02`
-   - [ ] `TEST-03`
+   - [x] `DEVX-01`
+   - [x] `DEVX-02`
+   - [x] `TEST-03`
 
 ```mermaid
 flowchart TD
@@ -105,25 +88,26 @@ flowchart TD
         ARCH05["ARCH-05 (done): Enrich IPluginContext & lifecycle"]:::done
         ARCH06["ARCH-06 (done): Public XML doc cleanup"]:::done
         TEST01["TEST-01 (done): TestServer E2E routing"]:::done
-        TEST04["TEST-04: Split Razor test suite"]:::todo
+        TEST04["TEST-04 (done): Split Razor test suite"]:::done
     end
 
     subgraph D5["Day 5 — Feature Delivery & Hardening"]
-        FEAT01["FEAT-01: Dynamic Static Assets & CSS"]:::todo
-        BUG08["BUG-08: ShadowCopy guards & cleanup"]:::todo
+        FEAT01["FEAT-01 (done): Dynamic Static Assets & CSS"]:::done
+        BUG08["BUG-08 (done): ShadowCopy guards & cleanup"]:::done
         BUG09["BUG-09 (done): CI SourceLink timing"]:::done
-        PERF04["PERF-04: LoggerMessage migration"]:::todo
-        DEVX01["DEVX-01: .editorconfig hygiene"]:::todo
-        DEVX02["DEVX-02: Analyzers & CI gates"]:::todo
-        DEVX03["DEVX-03: LICENSE & multi-targeting"]:::optional
-        TEST02["TEST-02: Regression & parity tests"]:::todo
-        TEST03["TEST-03: Collectible ALC GC tests"]:::todo
+        PERF04["PERF-04 (done): LoggerMessage migration"]:::done
+        DEVX01["DEVX-01 (done): .editorconfig hygiene"]:::done
+        DEVX02["DEVX-02 (done): Analyzers & CI gates"]:::done
+        DEVX03["DEVX-03 (done): LICENSE & multi-targeting"]:::done
+        TEST02["TEST-02 (done): Regression & parity tests"]:::done
+        TEST03["TEST-03 (done): Collectible ALC GC tests"]:::done
+        TEST05["TEST-05 (done): Blazor static cache eviction"]:::done
     end
 
     subgraph OPT["Follow-Up / Optional Features"]
-        FEAT02["FEAT-02: Dynamic auth policies"]:::optional
-        FEAT03["FEAT-03: Hot-reload file watcher"]:::optional
-        FEAT04["FEAT-04: Metrics & ActivitySource"]:::optional
+        FEAT02["FEAT-02 (deferred v0.4.0): Dynamic auth policies"]:::optional
+        FEAT03["FEAT-03 (done): Hot-reload file watcher"]:::done
+        FEAT04["FEAT-04 (done): Metrics & ActivitySource"]:::done
     end
 
     %% Core correctness into Day 2
@@ -184,7 +168,7 @@ flowchart TD
 | `BUG-05` | **P1** | [x] | `Endpoints` | `CompositeServiceProvider` breaks `IServiceScopeFactory` inside plugins and hides plugin `IEnumerable<T>` items |
 | `BUG-06` | **P1** | [x] | `Plugins` | `PluginLoadContextBase` unconditionally shares any host-loaded assembly and misses lazily loaded contracts |
 | `BUG-07` | **P1** | [x] | `Endpoints` | `PluginComponentPropertyActivator` registration-order fragility and Blazor default parity gaps |
-| `BUG-08` | **P2** | [ ] | `Plugins` | `ShadowCopyPluginLoadContextFactory` missing disposed guard, symlink cycle guard, and crash-orphan cleanup |
+| `BUG-08` | **P2** | [x] | `Plugins` | `ShadowCopyPluginLoadContextFactory` missing disposed guard, symlink cycle guard, and crash-orphan cleanup |
 | `BUG-09` | **P2** | [x] | CI / Packaging | GitHub Actions passes `RepositoryUrl` on `pack --no-build` (breaking SourceLink) + missing license metadata |
 | `CONC-01` | **P1** | [x] | `Endpoints` | `PluginEndpointDataSource` missing `_disposed` guard + in-flight HTTP request race during plugin unload |
 | `CONC-02` | **P1** | [x] | `Endpoints` | Calling `MapPluginEndpoints<TContract>()` twice attaches duplicate singleton data source & leaks conventions |
@@ -199,18 +183,19 @@ flowchart TD
 | `PERF-01` | **P1** | [x] | `Endpoints` | Replace reflection `PropertyInfo.SetValue` in `PluginComponentPropertyActivator` with compiled expression trees/delegates |
 | `PERF-02` | **P2** | [x] | `Hosting` / `Endpoints` | Eliminate O(N²) `_pluginLoader.Plugins.Contains(...)` array snapshots and hoist `HashSet<Assembly>` outside `.Where()` |
 | `PERF-03` | **P2** | [x] | `Endpoints` | Batch `PluginEndpointDataSource.RemapLoadedPlugins()` into one lock acquisition and one change-token swap |
-| `PERF-04` | **P2** | [ ] | All Packages | Migrate runtime `_logger.Log(...)` calls to source-generated `[LoggerMessage]` and unify structured log keys |
-| `FEAT-01` | **P1** | [ ] | `Endpoints` | **Step 3 — Dynamic Static Web Assets & Scoped CSS** (`wwwroot`, `/_content/{Asm}/...`, `*.styles.css` / `*.bundle.scp.css`) |
-| `FEAT-02` | **P2** | [ ] | `Endpoints` | **Step 4 (Optional) — Plugin-Defined Authorization Policies & Handlers** (collectible-safe dynamic auth) |
-| `FEAT-03` | **P3** | [ ] | `Plugins` / `Hosting` | Optional debounced hot-reload file watcher (`IFileProvider.Watch`) |
-| `FEAT-04` | **P3** | [ ] | All Packages | Observability: `System.Diagnostics.Metrics` counters and `ActivitySource` tracing spans |
+| `PERF-04` | **P2** | [x] | All Packages | Migrate runtime `_logger.Log(...)` calls to source-generated `[LoggerMessage]` and unify structured log keys |
+| `FEAT-01` | **P1** | [x] | `Endpoints` | **Step 3 — Dynamic Static Web Assets & Scoped CSS** (`wwwroot`, `/_content/{Asm}/...`, `*.styles.css` / `*.bundle.scp.css`) |
+| `FEAT-02` | **P2** | Deferred | `AspNetCore` | **Step 4 — Plugin-Defined Authorization Policies & Handlers** (deferred to [`docs/roadmaps/v0.4.0.md`](docs/roadmaps/v0.4.0.md)) |
+| `FEAT-03` | **P3** | [x] | `Plugins` / `Hosting` | Optional debounced hot-reload file watcher (`IFileProvider.Watch`) |
+| `FEAT-04` | **P3** | [x] | All Packages | Observability: `System.Diagnostics.Metrics` counters and `ActivitySource` tracing spans |
 | `TEST-01` | **P1** | [x] | `Test` | End-to-end ASP.NET Core routing tests (`TestServer`) covering `EndpointRoutingMiddleware`, 404 on unload, auth, groups |
-| `TEST-02` | **P1** | [ ] | `Test` | Regression tests covering `BUG-01`–`BUG-08` and cancellation/error edge cases |
-| `TEST-03` | **P2** | [ ] | `Test` | Collectible-ALC `WeakReference` GC tests across `HostedServiceManager`, `Endpoints`, `RazorComponents`, and `ShadowCopy` |
-| `TEST-04` | **P2** | [ ] | `Test` | Split `PluginRazorComponentsTests.cs` (1,125 lines) and extract shared test harness builders |
-| `DEVX-01` | **P2** | [ ] | All Packages | Enforce `.editorconfig` hygiene (`var`, implicit lambdas, `ConfigureAwait(false)`, `using` ordering, EOF newlines) |
-| `DEVX-02` | **P2** | [ ] | Build / CI | Enable `AnalysisLevel=latest-recommended`, `EnforceCodeStyleInBuild`, `TreatWarningsAsErrors`, `dotnet format` & coverage |
-| `DEVX-03` | **P3** | [ ] | Packaging | Add `LICENSE` + `<PackageLicenseExpression>` and evaluate multi-targeting (`net10.0;net11.0` vs `net11.0`-only) |
+| `TEST-02` | **P1** | [x] | `Test` | Regression tests covering `BUG-01`–`BUG-08` and cancellation/error edge cases |
+| `TEST-03` | **P2** | [x] | `Test` | Collectible-ALC `WeakReference` GC tests across `HostedServiceManager`, `Endpoints`, `RazorComponents`, and `ShadowCopy` |
+| `TEST-04` | **P2** | [x] | `Test` | Split `PluginRazorComponentsTests.cs` (1,125 lines) and extract shared test harness builders |
+| `TEST-05` | **P2** | [x] | `Test` / `AspNetCore` | Investigate `MapRazorComponents` ALC retention after rendering a plugin `@page` |
+| `DEVX-01` | **P2** | [x] | All Packages | Enforce `.editorconfig` hygiene (`var`, implicit lambdas, `ConfigureAwait(false)`, `using` ordering, EOF newlines) |
+| `DEVX-02` | **P2** | [x] | Build / CI | Enable `AnalysisLevel=latest-recommended`, `EnforceCodeStyleInBuild`, `TreatWarningsAsErrors`, `dotnet format` & coverage |
+| `DEVX-03` | **P3** | [x] | Packaging | Add `LICENSE` + `<PackageLicenseExpression>` and evaluate multi-targeting (`net10.0;net11.0` vs `net11.0`-only) |
 
 ---
 
@@ -363,7 +348,7 @@ flowchart TD
 
 ---
 
-### [ ] `BUG-08` (`P2`) — `ShadowCopyPluginLoadContextFactory` Edge Cases & Orphan Cleanup
+### [x] `BUG-08` (`P2`) — `ShadowCopyPluginLoadContextFactory` Edge Cases & Orphan Cleanup
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins/ShadowCopyPluginLoadContextFactory.cs` (lines 56–157)
   - `src/Mauren.Extensions.Plugins/ShadowCopyOptions.cs`
@@ -624,7 +609,7 @@ flowchart TD
   - `src/Mauren.Extensions.Plugins.Endpoints/PluginEndpointDataSource.cs` (lines 128–134, 188–194)
   - `src/Mauren.Extensions.Plugins.Endpoints/Internal/PluginComponentSource.cs` (lines 45–51)
 - **Problem / Current Behavior:**
-  1. All three subscribers run `foreach (var ctx in _pluginLoader.Plugins) { if (!_pluginLoader.Plugins.Contains(ctx)) continue; ... }`. Because `PluginLoader.Plugins` returns `_registry.Values.ToArray()`, calling `.Plugins.Contains(...)` inside the loop allocates a brand new array on **every iteration** (O(N²) allocations and O(N²) linear scan!).
+  1. All three subscribers run `foreach (var ctx in _pluginLoader.Plugins) { if (!_pluginLoader.Plugins.Contains(ctx)) continue; ... }`. Because `PluginLoader.Plugins` returns `_registry.Values.ToArray()`, calling `.Plugins.Contains(...)` inside the loop allocates a brand-new array on **every iteration** (O(N²) allocations and O(N²) linear scan!).
   2. In `HostedServiceManager.RunAsync` (lines 155–163), `pluginContext.Context.Assemblies` is enumerated inside `.Where(...)` for every `IHostedService` instance instead of building a `HashSet<Assembly>` once before filtering.
 - **Architectural Design Direction & Learning Topics:**
   - Pair with `ARCH-05` (`TryGetPlugin(ctx.Id, out var current) && ReferenceEquals(current, ctx)`) for O(1) allocation-free liveness checks!
@@ -643,11 +628,11 @@ flowchart TD
 - **Architectural Design Direction & Learning Topics:**
   - Build mapped endpoints for all currently loaded plugins outside `_lock`, then apply all updates under `_lock` and invoke `RebuildAndSwapTokenLocked()` **once**, firing a single `IChangeToken` notification.
 - **Acceptance Criteria:**
-  - Chaining `.AddInteractiveServerRenderMode()` with 5 pre-loaded plugins triggers exactly **1** change-token notification instead of 5.
+  - Chaining `.AddInteractiveServerRenderMode()` with 5 preloaded plugins triggers exactly **1** change-token notification instead of 5.
 
 ---
 
-### [ ] `PERF-04` (`P2`) — Source-Generated High-Performance Logging (`[LoggerMessage]`)
+### [x] `PERF-04` (`P2`) — Source-Generated High-Performance Logging (`[LoggerMessage]`)
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins/PluginLoader.cs`
   - `src/Mauren.Extensions.Plugins.Hosting/HostedServiceManager.cs`
@@ -666,7 +651,7 @@ flowchart TD
 
 ## 5. Planned Feature Initiatives
 
-### [ ] `FEAT-01` (`P1`) — Step 3: Dynamic Static Web Assets & Scoped CSS
+### [x] `FEAT-01` (`P1`) — Step 3: Dynamic Static Web Assets & Scoped CSS
 - **Target Package:** `Mauren.Extensions.Plugins.Endpoints` (depends on `ARCH-02` & `ARCH-05`)
 - **Goal:**
   Support static web assets shipped by dynamically loaded Razor Class Library (RCL) plugins:
@@ -697,7 +682,8 @@ flowchart TD
 
 ---
 
-### [ ] `FEAT-02` (`P2`) — Step 4 (Optional): Plugin-Defined Authorization Policies & Handlers
+### [ ] `FEAT-02` (`P2`) — Step 4 (Deferred to `v0.4.0`): Plugin-Defined Authorization Policies & Handlers
+- **Status:** Deferred to **[`docs/roadmaps/v0.4.0.md`](docs/roadmaps/v0.4.0.md)**.
 - **Target Package:** `Mauren.Extensions.Plugins.Endpoints`
 - **Goal:**
   Host-level authorization (`RequireAuthorization(...)` and `[Authorize]`) already works. Evaluate and—if needed—design runtime aggregation of plugin-contributed authorization policies and handlers.
@@ -711,7 +697,7 @@ flowchart TD
 
 ---
 
-### [ ] `FEAT-03` (`P3`) — Optional Debounced Hot-Reload File Watcher
+### [x] `FEAT-03` (`P3`) — Optional Debounced Hot-Reload File Watcher
 - **Target Package:** `Mauren.Extensions.Plugins` / `Mauren.Extensions.Plugins.Hosting`
 - **Goal:**
   Provide an opt-in background watcher (e.g., `AddPluginHotReload<TContract>(...)`) built on `IFileProvider.Watch` / `FileSystemWatcher` that automatically loads new plugins, reloads updated ones, and unloads deleted ones.
@@ -722,7 +708,7 @@ flowchart TD
 
 ---
 
-### [ ] `FEAT-04` (`P3`) — Built-In Diagnostics (`System.Diagnostics.Metrics` & `ActivitySource`)
+### [x] `FEAT-04` (`P3`) — Built-In Diagnostics (`System.Diagnostics.Metrics` & `ActivitySource`)
 - **Target Package:** All packages
 - **Goal:**
   Expose zero-dependency .NET diagnostics (`Meter` + `ActivitySource`) so production hosts can observe plugin health in OpenTelemetry / Prometheus / Aspire Dashboard.
@@ -749,7 +735,7 @@ flowchart TD
 
 ---
 
-### [ ] `TEST-02` (`P1`) — Regression Tests for Discovered Bugs & Edge Cases
+### [x] `TEST-02` (`P1`) — Regression Tests for Discovered Bugs & Edge Cases
 - **Files & Symbols:**
   - `test/Mauren.Extensions.Plugins.Tests/`
 - **Missing Test Scenarios to Add (ideally TDD-style before/while fixing each `BUG-*`):**
@@ -765,7 +751,7 @@ flowchart TD
 
 ---
 
-### [ ] `TEST-03` (`P2`) — Collectible-ALC GC Unload Tests Across All Integrations
+### [x] `TEST-03` (`P2`) — Collectible-ALC GC Unload Tests Across All Integrations
 - **Files & Symbols:**
   - `test/Mauren.Extensions.Plugins.Tests/PluginLoadContextStrategyTests.cs` (currently only tests `InMemoryPluginLoadContextFactory` in isolation)
 - **Problem / Current Behavior:**
@@ -775,7 +761,7 @@ flowchart TD
 
 ---
 
-### [ ] `TEST-04` (`P2`) — Test Suite Structure & Harness Cleanup
+### [x] `TEST-04` (`P2`) — Test Suite Structure & Harness Cleanup
 - **Files & Symbols:**
   - `test/Mauren.Extensions.Plugins.Tests/PluginRazorComponentsTests.cs` (1,125 lines)
   - `test/Mauren.Extensions.Plugins.Tests/PluginEndpointsTests.cs` (693 lines)
@@ -789,9 +775,19 @@ flowchart TD
 
 ---
 
+### [x] `TEST-05` (`P2`) — Investigate `MapRazorComponents` ALC Retention After Render
+- **Context:** In `v0.3.0`, `PluginComponentScopingTests.PropertyActivator_CompiledActivator_DoesNotPreventCollectiblePluginAlcUnload` passes, while `PluginCollectibilityTests.RazorComponentPlugin_AfterRenderAndUnload_IsGarbageCollected` shows ASP.NET Core's `MapRazorComponents` retaining a reference after rendering a plugin `@page`.
+- **Root Cause (Proven Empirically):**
+  - `RazorComponentPlugin_WithoutRender_AfterUnload_IsGarbageCollected` **passes** — proving `RazorComponentEndpointMapper`, `PluginComponentRegistry`, `PluginEndpointDataSource`, and `PluginComponentSource` do not retain the ALC.
+  - `PropertyActivator_CompiledActivator_DoesNotPreventCollectiblePluginAlcUnload` **passes** — proving our compiled `Expression` activator does not retain the ALC.
+  - `RazorComponentPlugin_AfterRenderAndUnload_IsGarbageCollected` stays alive **even after full `WebApplication.DisposeAsync()`**, proving the root is a **process-static cache inside ASP.NET Core / Blazor** (`Microsoft.AspNetCore.Components`), outside our library.
+- **Resolution:** Added best-effort targeted eviction in `BlazorStaticCacheEvictor` (invoked from `PluginComponentRegistry.UnregisterPluginAsync`) clearing all 7 private static `ConcurrentDictionary` caches for the unloaded plugin's assemblies (`Type` and `ValueTuple<Type, String>` keys). Re-enabled `RazorComponentPlugin_AfterRenderAndUnload_IsGarbageCollected` — all 5/5 collectibility tests now pass in Release CI mode.
+
+---
+
 ## 7. Code Style, Tooling & CI/CD Polish
 
-### [ ] `DEVX-01` (`P2`) — `.editorconfig` & Library Hygiene Pass
+### [x] `DEVX-01` (`P2`) — `.editorconfig` & Library Hygiene Pass
 - **Files & Symbols:**
   - `src/Mauren.Extensions.Plugins.Hosting/HostedServiceManager.cs` (line 332 uses `using var`; line 345 missing `.ConfigureAwait(false)`)
   - `src/Mauren.Extensions.Plugins/PluginLoader.cs` (lines 440, 489 missing `.ConfigureAwait(false)`)
@@ -801,7 +797,7 @@ flowchart TD
 
 ---
 
-### [ ] `DEVX-02` (`P2`) — Roslyn Analyzers, Warning Enforcement & CI Quality Gates
+### [x] `DEVX-02` (`P2`) — Roslyn Analyzers, Warning Enforcement & CI Quality Gates
 - **Files & Symbols:**
   - `Directory.Build.props`
   - `.github/workflows/ci.yml`
@@ -816,7 +812,7 @@ flowchart TD
 
 ---
 
-### [ ] `DEVX-03` (`P3`) — NuGet License Metadata & Multi-Targeting Strategy
+### [x] `DEVX-03` (`P3`) — NuGet License Metadata & Multi-Targeting Strategy
 - **Files & Symbols:**
   - `Directory.Build.props`
   - Repository root (no `LICENSE` file currently present)
@@ -826,6 +822,10 @@ flowchart TD
 - **Architectural Design Direction:**
   - Add a `LICENSE` file (e.g., MIT) and `<PackageLicenseExpression>MIT</PackageLicenseExpression>` in `Directory.Build.props`.
   - Decide explicitly whether to remain `net11.0`-only or multi-target LTS (`net10.0;net11.0`)—note that multi-targeting `net10.0` would require conditional `<PackageReference>` entries for `Microsoft.Extensions.*.Abstractions` on `net10.0`.
+- **Decisions Recorded:**
+  - Added MIT `LICENSE` + `<PackageLicenseExpression>MIT</PackageLicenseExpression>`.
+  - Multi-targeted `Abstractions`, `Plugins`, and `Hosting` for `net10.0;net11.0` with conditional `10.0.*` `Microsoft.Extensions.*` package references.
+  - Kept `AspNetCore` on `net11.0` only because `IComponentPropertyActivator` is a .NET 11 API not present in `net10.0`.
 
 ---
 
@@ -840,7 +840,7 @@ flowchart TD
   - Added `IPluginComponentAssemblies` (`PluginComponentRegistry` + `PluginComponentSource<TContract>`) for `<Router AdditionalAssemblies>`.
   - Added `PluginComponentScopeCache` and assembly-aware `PluginComponentPropertyActivator` supporting SSR, Interactive Server circuits, non-routable widgets, and cross-plugin child components.
 - [x] **Razor Add/Map Paradigm Split (`1d9c701`)**
-  - Split `AddPluginRazorComponents<TContract>()` + `MapPluginRazorComponents<TContract, TRootComponent>()` (`PluginRazorComponentsEndpointConventionBuilder` + `.AddInteractiveServerRenderMode()`) independently from Minimal API `AddPluginEndpoints` / `MapPluginEndpoints`.
+  - Split `AddPluginRazorComponents<TContract>()` + `MapPluginRazorComponents<TContract, TRootComponent>()` (`PluginRazorComponentsEndpointConventionBuilder` + `.AddInteractiveServerRenderMode()`) independently of Minimal API `AddPluginEndpoints` / `MapPluginEndpoints`.
 - [x] **Clean Unload (Phase 1) — Library-Side GC Roots & Lifecycle Leaks**
   - Per-plugin linked stopping token in `HostedServiceManager`.
   - Proactive circuit scope eviction in `PluginComponentRegistry` & `PluginComponentScopeCache` on `OnUnloadingAsync`.

@@ -208,6 +208,165 @@ public sealed class PluginLoadContextStrategyTests
     }
 
     [TestMethod]
+    public void ShadowCopyLoading_LoadAfterDispose_ThrowsObjectDisposedException()
+    {
+        using TestPluginWorkspace workspace = new();
+        CompiledPlugin entry = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "DisposedShadowPlugin", assemblyName: "DisposedShadow");
+        using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+        String shadowRoot = Path.Combine(Path.GetTempPath(), "MaurenDisposedShadowTests", Guid.NewGuid().ToString("N"));
+
+        try
+        {
+            ShadowCopyPluginLoadContextFactory factory = new(new ShadowCopyOptions { BaseDirectory = shadowRoot });
+            factory.Dispose();
+            factory.Dispose(); // Idempotent
+
+            Assert.ThrowsExactly<ObjectDisposedException>(() => factory.Load(fileProvider.GetFileInfo(entry.RelativePath)));
+            Assert.IsFalse(Directory.Exists(shadowRoot), "Load after Dispose must not recreate shadow directories.");
+        }
+        finally
+        {
+            if (Directory.Exists(shadowRoot))
+            {
+                try { Directory.Delete(shadowRoot, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [TestMethod]
+    public void ShadowCopyLoading_CleanStaleSessionsOnStartup_PrunesOnlyTerminatedProcessSessions()
+    {
+        String shadowRoot = Path.Combine(Path.GetTempPath(), "MaurenStaleShadowTests", Guid.NewGuid().ToString("N"));
+        String staleDir = Path.Combine(shadowRoot, $"99999999_{Guid.NewGuid():N}");
+        String currentPidDir = Path.Combine(shadowRoot, $"{Environment.ProcessId}_{Guid.NewGuid():N}");
+        String unrelatedDir = Path.Combine(shadowRoot, "custom_folder");
+
+        Directory.CreateDirectory(staleDir);
+        Directory.CreateDirectory(currentPidDir);
+        Directory.CreateDirectory(unrelatedDir);
+
+        try
+        {
+            // Default (false) leaves stale directory untouched
+            using (ShadowCopyPluginLoadContextFactory defaultFactory = new(new ShadowCopyOptions
+            {
+                BaseDirectory = shadowRoot,
+                CleanStaleSessionsOnStartup = false,
+            }))
+            {
+                Assert.IsTrue(Directory.Exists(staleDir));
+            }
+
+            // Opt-in (true) removes only terminated-process session directory
+            using (ShadowCopyPluginLoadContextFactory cleanupFactory = new(new ShadowCopyOptions
+            {
+                BaseDirectory = shadowRoot,
+                CleanStaleSessionsOnStartup = true,
+            }))
+            {
+                Assert.IsFalse(Directory.Exists(staleDir), "Expected stale session directory to be pruned.");
+                Assert.IsTrue(Directory.Exists(currentPidDir), "Expected current-process session directory to be preserved.");
+                Assert.IsTrue(Directory.Exists(unrelatedDir), "Expected unrelated directory to be preserved.");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(shadowRoot))
+            {
+                try { Directory.Delete(shadowRoot, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task ShadowCopyLoading_CopySubdirectoriesFalse_OmitsSubdirectories()
+    {
+        using TestPluginWorkspace workspace = new();
+        String shadowRoot = Path.Combine(Path.GetTempPath(), "MaurenNoSubdirShadowTests", Guid.NewGuid().ToString("N"));
+
+        try
+        {
+            CompiledPlugin entry = workspace.CompilePlugin(TestPluginSources.SimplePlugin, subdirectory: "NoSubdirPlugin", assemblyName: "NoSubdirShadow");
+            String pluginDirectory = Path.GetDirectoryName(entry.DllPath)!;
+            String nestedDir = Path.Combine(pluginDirectory, "assets");
+            Directory.CreateDirectory(nestedDir);
+            await File.WriteAllTextAsync(Path.Combine(nestedDir, "ignore.txt"), "skip");
+
+            IConfiguration configuration = new ConfigurationBuilder().Build();
+            ServiceCollection services = new();
+            services.AddPluginLoader<ITestPlugin>(configuration, options =>
+            {
+                options.UseShadowCopying(shadow =>
+                {
+                    shadow.BaseDirectory = shadowRoot;
+                    shadow.CopySubdirectories = false;
+                });
+            });
+
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            using PhysicalFileProvider fileProvider = workspace.CreateFileProvider();
+
+            IPluginLoader<ITestPlugin> loader = provider.GetRequiredService<IPluginLoader<ITestPlugin>>();
+            String id = await loader.LoadAsync(fileProvider.GetFileInfo(entry.RelativePath));
+
+            String shadowEntryLocation = loader.Plugins.Single().Types.Single().Assembly.Location;
+            String shadowPluginDir = Path.GetDirectoryName(shadowEntryLocation)!;
+            Assert.IsFalse(Directory.Exists(Path.Combine(shadowPluginDir, "assets")),
+                "Subdirectories must not be copied when CopySubdirectories is false.");
+
+            await loader.UnloadAsync(id);
+        }
+        finally
+        {
+            if (Directory.Exists(shadowRoot))
+            {
+                try { Directory.Delete(shadowRoot, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [TestMethod]
+    public void ShadowCopyLoading_FailedLoad_CleansUpShadowDirectory()
+    {
+        String tempRoot = Path.Combine(Path.GetTempPath(), "MaurenFailedShadowSource", Guid.NewGuid().ToString("N"));
+        String shadowRoot = Path.Combine(Path.GetTempPath(), "MaurenFailedShadowDest", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            String corruptDll = Path.Combine(tempRoot, "Corrupt.dll");
+            File.WriteAllText(corruptDll, "not a valid assembly");
+
+            using PhysicalFileProvider fileProvider = new(tempRoot);
+            using (ShadowCopyPluginLoadContextFactory factory = new(new ShadowCopyOptions { BaseDirectory = shadowRoot }))
+            {
+                Assert.ThrowsExactly<BadImageFormatException>(() => factory.Load(fileProvider.GetFileInfo("Corrupt.dll")));
+
+                // The per-plugin shadow folder inside the session directory must be deleted immediately.
+                String[] sessionDirs = Directory.GetDirectories(shadowRoot);
+                Assert.AreEqual(1, sessionDirs.Length);
+                Assert.AreEqual(0, Directory.GetDirectories(sessionDirs[0]).Length,
+                    "Failed shadow-copy load must clean up its per-plugin shadow directory.");
+            }
+
+            // Disposing the factory removes the session directory as well.
+            Assert.AreEqual(0, Directory.Exists(shadowRoot) ? Directory.GetDirectories(shadowRoot).Length : 0,
+                "Disposing the factory must remove the session directory.");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+            if (Directory.Exists(shadowRoot))
+            {
+                try { Directory.Delete(shadowRoot, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [TestMethod]
     public async Task GlobalAndPerContractStrategies_CanBeCombinedAcrossContractsRegardlessOfRegistrationOrder()
     {
         using TestPluginWorkspace workspace = new();

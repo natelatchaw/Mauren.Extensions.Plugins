@@ -40,14 +40,14 @@ public sealed class PluginEndpointConventionBuilder : IEndpointConventionBuilder
         _addFinallyConvention = addFinallyConvention;
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     public void Add(Action<EndpointBuilder> convention)
     {
         ArgumentNullException.ThrowIfNull(convention);
         _addConvention.Invoke(convention);
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     public void Finally(Action<EndpointBuilder> finallyConvention)
     {
         ArgumentNullException.ThrowIfNull(finallyConvention);

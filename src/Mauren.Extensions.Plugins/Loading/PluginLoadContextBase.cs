@@ -1,10 +1,10 @@
-﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
+using System;
 
 namespace Mauren.Extensions.Plugins.Internal;
 
@@ -72,7 +72,7 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
         }
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     protected override Assembly? Load(AssemblyName assemblyName)
     {
         // Explicitly shared assemblies return null so the runtime always delegates to
@@ -126,7 +126,7 @@ internal abstract class PluginLoadContextBase : AssemblyLoadContext
     /// </returns>
     protected abstract Assembly LoadFromResolvedPath(String assemblyPath);
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     protected override IntPtr LoadUnmanagedDll(String unmanagedDllName)
     {
         String? libraryPath = _resolver?.ResolveUnmanagedDllToPath(unmanagedDllName);

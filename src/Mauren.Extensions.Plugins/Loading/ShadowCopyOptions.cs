@@ -1,5 +1,5 @@
-﻿using System;
 using System.IO;
+using System;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -20,4 +20,11 @@ public sealed class ShadowCopyOptions
     /// Defaults to <see langword="true"/>.
     /// </summary>
     public Boolean CopySubdirectories { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets whether stale session directories belonging to terminated processes are
+    /// best-effort deleted when the factory is initialized.
+    /// Defaults to <see langword="false"/>.
+    /// </summary>
+    public Boolean CleanStaleSessionsOnStartup { get; set; }
 }

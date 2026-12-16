@@ -1,9 +1,9 @@
-﻿using Microsoft.Extensions.FileProviders;
-using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Threading;
 using System.Threading.Tasks;
+using System.Threading;
+using System;
+using Microsoft.Extensions.FileProviders;
 
 namespace Mauren.Extensions.Plugins;
 

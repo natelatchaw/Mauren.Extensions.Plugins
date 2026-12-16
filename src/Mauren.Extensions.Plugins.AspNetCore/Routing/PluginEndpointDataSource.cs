@@ -1,16 +1,16 @@
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Threading;
+using System;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
-using System;
-using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
-using System.Linq;
-using System.Reflection;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
 
@@ -74,7 +74,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// <see cref="_conventions"/>, <see cref="_finallyConventions"/>,
     /// <see cref="_changeTokenSource"/>, and <see cref="_changeToken"/>.
     /// </summary>
-    private readonly Lock _lock;
+    private readonly Lock _lock = new();
 
     /// <summary>
     /// The currently registered base (pre-convention) endpoints grouped by plugin context identifier.
@@ -148,7 +148,6 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         _pluginEndpointMappers = pluginEndpointMappers;
         _optionsMonitor = optionsMonitor;
 
-        _lock = new Lock();
         _pluginEndpoints = [];
 
         _endpoints = [];
@@ -344,18 +343,14 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         cancellationTokenSource.Cancel();
         cancellationTokenSource.Dispose();
 
-        if (_logger.IsEnabled(LogLevel.Information))
+        foreach (PluginEndpointUpdate pluginUpdate in pluginUpdates)
         {
-            foreach (PluginEndpointUpdate pluginUpdate in pluginUpdates)
+            if (pluginUpdate.Registration is null)
             {
-                if (pluginUpdate.Registration is null)
-                {
-                    continue;
-                }
-
-                _logger.Log(LogLevel.Information, "Registered {Count} endpoints from plugin {Id}",
-                    pluginUpdate.Registration.Endpoints.Count, pluginUpdate.PluginId);
+                continue;
             }
+
+            Log.EndpointsRegistered(_logger, pluginUpdate.Registration.Endpoints.Count, pluginUpdate.PluginId);
         }
     }
 
@@ -413,10 +408,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
         }
         catch (Exception exception)
         {
-            if (_logger.IsEnabled(LogLevel.Error))
-            {
-                _logger.Log(LogLevel.Error, exception, "Failed to map endpoints for plugin {Id}", pluginContext.Id);
-            }
+            Log.EndpointsMappingFailed(_logger, exception, pluginContext.Id);
 
             pluginUpdate = null;
             return false;
@@ -424,19 +416,19 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     }
 
     /// <inheritdoc/>
-    ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> plugin,
+    ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> pluginContext,
         CancellationToken cancellationToken)
     {
         // Mapping endpoints is synchronous, CPU-bound work
-        Register(plugin);
+        Register(pluginContext);
         return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
-    async ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> plugin,
+    async ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> pluginContext,
         CancellationToken cancellationToken)
     {
-        PluginRequestGate? gate = Unregister(plugin);
+        PluginRequestGate? gate = Unregister(pluginContext);
         if (gate is not null)
         {
             TimeSpan unloadDrainTimeout = _optionsMonitor?.Get(OptionsName) switch
@@ -566,10 +558,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
             // Dispose the old cancellation token source
             cancellationTokenSource.Dispose();
 
-            if (_logger.IsEnabled(LogLevel.Information))
-            {
-                _logger.Log(LogLevel.Information, "Unregistered endpoints for plugin {id}", pluginContext.Id);
-            }
+            Log.EndpointsUnregistered(_logger, pluginContext.Id);
         }
 
         return gate;
@@ -664,7 +653,7 @@ internal sealed class PluginEndpointDataSource<TContract> : EndpointDataSource, 
     /// </summary>
     private sealed class DefaultEndpointBuilder : EndpointBuilder
     {
-        /// <inheritdoc />
+        /// <inheritdoc/>
         public override Endpoint Build() => new(RequestDelegate, new EndpointMetadataCollection(Metadata), DisplayName);
     }
 

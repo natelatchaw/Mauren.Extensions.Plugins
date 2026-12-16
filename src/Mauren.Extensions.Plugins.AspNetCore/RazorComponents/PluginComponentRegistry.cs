@@ -1,10 +1,10 @@
-using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
 using System.Threading.Tasks;
+using System.Threading;
+using System;
 using Microsoft.Extensions.Logging;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
@@ -58,7 +58,7 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     /// </summary>
     private Boolean _disposed;
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     public event Action? Changed;
 
     /// <summary>
@@ -84,7 +84,7 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
             .ToArray();
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     IReadOnlyCollection<Assembly> IPluginComponentAssemblies.Assemblies
     {
         get
@@ -215,6 +215,7 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
         PluginKey key = new(contractType, pluginId);
         Boolean routableChanged = false;
         IServiceProvider? removedProvider = null;
+        Assembly[] removedAssemblies = [];
         PluginComponentScopeCache[]? scopeCaches = null;
 
         lock (_lock)
@@ -225,6 +226,7 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
             }
 
             removedProvider = removed.Provider;
+            removedAssemblies = removed.AllAssemblies;
             RemoveAssembliesLocked(removed);
 
             if (removed.RoutableAssemblies.Length > 0)
@@ -248,6 +250,8 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
                 await scopeCache.EvictPluginAsync(removedProvider).ConfigureAwait(false);
             }
         }
+
+        BlazorStaticCacheEvictor.EvictAssemblies(removedAssemblies);
 
         if (routableChanged)
         {
@@ -343,16 +347,12 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
             }
             catch (Exception exception)
             {
-                if (_logger.IsEnabled(LogLevel.Debug))
-                {
-                    _logger.Log(LogLevel.Debug, exception,
-                        "A subscriber threw an exception while handling plugin component assembly changes.");
-                }
+                Log.ComponentAssembliesSubscriberFailed(_logger, exception);
             }
         }
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     void IDisposable.Dispose()
     {
         lock (_lock)

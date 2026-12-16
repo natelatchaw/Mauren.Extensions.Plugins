@@ -1,5 +1,5 @@
-using System.Threading;
 using System.Threading.Tasks;
+using System.Threading;
 
 namespace Mauren.Extensions.Plugins;
 
@@ -28,8 +28,8 @@ public interface IPluginLifecycleHandler<TContract>
     /// Handlers are called in the order they subscribed.
     /// </summary>
     ///
-    /// <param name="plugin">
-    /// The plugin that was loaded.
+    /// <param name="pluginContext">
+    /// The plugin context that was loaded.
     /// </param>
     ///
     /// <param name="cancellationToken">
@@ -39,7 +39,7 @@ public interface IPluginLifecycleHandler<TContract>
     /// <returns>
     /// A <see cref="ValueTask"/> that represents the asynchronous operation.
     /// </returns>
-    ValueTask OnLoadedAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken);
+    ValueTask OnLoadedAsync(IPluginContext<TContract> pluginContext, CancellationToken cancellationToken);
 
     /// <summary>
     /// Called when a plugin is about to be unloaded, before its service provider is disposed and its
@@ -47,8 +47,8 @@ public interface IPluginLifecycleHandler<TContract>
     /// the reverse of the order they subscribed. The plugin is unloaded even if the operation was cancelled.
     /// </summary>
     ///
-    /// <param name="plugin">
-    /// The plugin that is being unloaded.
+    /// <param name="pluginContext">
+    /// The plugin context that is being unloaded.
     /// </param>
     ///
     /// <param name="cancellationToken">
@@ -58,5 +58,5 @@ public interface IPluginLifecycleHandler<TContract>
     /// <returns>
     /// A <see cref="ValueTask"/> that represents the asynchronous operation.
     /// </returns>
-    ValueTask OnUnloadingAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken);
+    ValueTask OnUnloadingAsync(IPluginContext<TContract> pluginContext, CancellationToken cancellationToken);
 }

@@ -1,6 +1,6 @@
-﻿using System;
 using System.Reflection;
 using System.Runtime.Loader;
+using System;
 using Mauren.Extensions.Plugins.Internal;
 using Microsoft.Extensions.FileProviders;
 
@@ -42,7 +42,7 @@ public sealed class InMemoryPluginLoadContextFactory : IPluginLoadContextFactory
         _sharingOptions = sharingOptions;
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     public PluginLoadResult Load(IFileInfo fileInfo)
     {
         ArgumentNullException.ThrowIfNull(fileInfo);

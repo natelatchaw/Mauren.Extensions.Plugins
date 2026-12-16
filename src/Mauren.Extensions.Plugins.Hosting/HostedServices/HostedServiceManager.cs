@@ -1,13 +1,13 @@
-﻿using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
 using System.Threading.Tasks;
+using System.Threading;
+using System;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Mauren.Extensions.Plugins.Hosting;
@@ -123,7 +123,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     }
 
     /// <inheritdoc/>
-    public void Dispose()
+    void IDisposable.Dispose()
     {
         Interlocked.Exchange(ref _subscription, null)?.Dispose();
 
@@ -137,16 +137,16 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
     }
 
     /// <inheritdoc/>
-    ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
+    ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> pluginContext, CancellationToken cancellationToken)
     {
-        return new ValueTask(RunAsync(plugin, cancellationToken));
+        return new ValueTask(RunAsync(pluginContext, cancellationToken));
     }
 
     /// <inheritdoc/>
-    ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
+    ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> pluginContext, CancellationToken cancellationToken)
     {
         // The loader waits for this to complete before disposing the plugin's service provider
-        return new ValueTask(StopPluginAsync(plugin.Id, cancellationToken));
+        return new ValueTask(StopPluginAsync(pluginContext.Id, cancellationToken));
     }
 
     /// <summary>
@@ -186,9 +186,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
             // If no hosted services were found, return
             if (hostedServices.Count == 0) return;
 
-            if (_logger.IsEnabled(LogLevel.Information))
-                _logger.Log(LogLevel.Information, "Starting {count} hosted services for plugin {id}",
-                    hostedServices.Count, pluginContext.Id);
+            Log.StartingHostedServices(_logger, hostedServices.Count, pluginContext.Id);
 
             // Link a per-plugin token to host shutdown so callbacks registered by plugin services
             // are detached from ApplicationStopping when this plugin unloads
@@ -237,12 +235,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
                     }
                     catch (Exception exception)
                     {
-                        if (_logger.IsEnabled(LogLevel.Error))
-                        {
-                            _logger.Log(LogLevel.Error, exception,
-                                "Plugin hosted service '{serviceType}' in plugin '{pluginId}' failed to start.",
-                                hostedService.GetType(), pluginContext.Id);
-                        }
+                        Log.HostedServiceStartFailed(_logger, exception, hostedService.GetType(), pluginContext.Id);
                     }
                 }
 
@@ -273,9 +266,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
         }
         catch (Exception exception)
         {
-            if (_logger.IsEnabled(LogLevel.Error))
-                _logger.Log(LogLevel.Error, exception,
-                    "Could not resolve or start hosted services from plugin {pluginId}", pluginContext.Id);
+            Log.HostedServicesResolveFailed(_logger, exception, pluginContext.Id);
         }
     }
 
@@ -300,10 +291,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
         // Try to remove the hosted services from the registry under the plugin context's id
         if (!_runningHostedServices.TryRemove(pluginId, out PluginHostedServicesEntry? entry))
         {
-            if (_logger.IsEnabled(LogLevel.Debug))
-            {
-                _logger.Log(LogLevel.Debug, "No hosted services were running for plugin '{pluginId}'", pluginId);
-            }
+            Log.NoHostedServicesRunning(_logger, pluginId);
 
             // Return, nothing to do
             return;
@@ -370,8 +358,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
         // Nothing to do (and nothing to log) for an empty reservation
         if (hostedServices.Count == 0) return;
 
-        if (_logger.IsEnabled(LogLevel.Information))
-            _logger.Log(LogLevel.Information, "Stopping {count} hosted services for plugin {id}", hostedServices.Count, pluginId);
+        Log.StoppingHostedServices(_logger, hostedServices.Count, pluginId);
 
         IEnumerable<Task> stopHostedServiceTasks = hostedServices.Select(async hostedService =>
         {
@@ -389,8 +376,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
                 }
                 catch (Exception exception)
                 {
-                    if (_logger.IsEnabled(LogLevel.Error))
-                        _logger.Log(LogLevel.Error, exception, "Plugin hosted service '{serviceType}' in plugin '{pluginId}' failed during StoppingAsync.", hostedService.GetType(), pluginId);
+                    Log.HostedServiceStoppingAsyncFailed(_logger, exception, hostedService.GetType(), pluginId);
                 }
             }
 
@@ -401,8 +387,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
             }
             catch (Exception exception)
             {
-                if (_logger.IsEnabled(LogLevel.Error))
-                    _logger.Log(LogLevel.Error, exception, "Plugin hosted service '{serviceType}' in plugin '{pluginId}' failed to stop.", hostedService.GetType(), pluginId);
+                Log.HostedServiceStopFailed(_logger, exception, hostedService.GetType(), pluginId);
             }
 
             if (hostedService is IHostedLifecycleService stoppedLifecycleService)
@@ -413,8 +398,7 @@ internal sealed class HostedServiceManager<TContract> : IHostedService, IPluginL
                 }
                 catch (Exception exception)
                 {
-                    if (_logger.IsEnabled(LogLevel.Error))
-                        _logger.Log(LogLevel.Error, exception, "Plugin hosted service '{serviceType}' in plugin '{pluginId}' failed during StoppedAsync.", hostedService.GetType(), pluginId);
+                    Log.HostedServiceStoppedAsyncFailed(_logger, exception, hostedService.GetType(), pluginId);
                 }
             }
         });

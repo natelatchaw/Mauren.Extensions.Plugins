@@ -1,7 +1,7 @@
-using System;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
+using System.Threading;
+using System;
 
 namespace Mauren.Extensions.Plugins.AspNetCore;
 
@@ -33,7 +33,7 @@ internal sealed class PluginComponentSource<TContract> : IPluginComponentSource
         _pluginLoader = pluginLoader;
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     IDisposable IPluginComponentSource.Attach(PluginComponentRegistry registry)
     {
         ArgumentNullException.ThrowIfNull(registry);
@@ -83,19 +83,19 @@ internal sealed class PluginComponentSource<TContract> : IPluginComponentSource
             _registry = registry;
         }
 
-        /// <inheritdoc />
-        ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> plugin,
+        /// <inheritdoc/>
+        ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> pluginContext,
             CancellationToken cancellationToken)
         {
-            _registry.RegisterPlugin(typeof(TContract), plugin.Id, plugin.Context.Assemblies, plugin.Provider);
+            _registry.RegisterPlugin(typeof(TContract), pluginContext.Id, pluginContext.Context.Assemblies, pluginContext.Provider);
             return ValueTask.CompletedTask;
         }
 
-        /// <inheritdoc />
-        ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> plugin,
+        /// <inheritdoc/>
+        ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> pluginContext,
             CancellationToken cancellationToken)
         {
-            return _registry.UnregisterPluginAsync(typeof(TContract), plugin.Id);
+            return _registry.UnregisterPluginAsync(typeof(TContract), pluginContext.Id);
         }
     }
 }

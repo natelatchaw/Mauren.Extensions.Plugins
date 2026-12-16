@@ -1,5 +1,5 @@
-﻿using Microsoft.Extensions.FileProviders;
 using System.Runtime.Loader;
+using Microsoft.Extensions.FileProviders;
 
 namespace Mauren.Extensions.Plugins;
 

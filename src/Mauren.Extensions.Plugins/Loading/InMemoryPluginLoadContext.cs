@@ -1,6 +1,6 @@
-﻿using System;
 using System.IO;
 using System.Reflection;
+using System;
 using Microsoft.Extensions.FileProviders;
 
 namespace Mauren.Extensions.Plugins.Internal;
@@ -71,7 +71,7 @@ internal sealed class InMemoryPluginLoadContext : PluginLoadContextBase
         return LoadFromStream(stream);
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     protected override Assembly LoadFromResolvedPath(String assemblyPath)
     {
         using FileStream assemblyStream = new(assemblyPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

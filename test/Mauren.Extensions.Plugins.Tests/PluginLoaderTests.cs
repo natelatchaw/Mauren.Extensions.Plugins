@@ -768,15 +768,15 @@ public sealed class PluginLoaderTests
         Action<IPluginContext<ITestPlugin>> onLoaded,
         Action<IPluginContext<ITestPlugin>> onUnloading) : IPluginLifecycleHandler<ITestPlugin>
     {
-        public ValueTask OnLoadedAsync(IPluginContext<ITestPlugin> plugin, CancellationToken cancellationToken)
+        public ValueTask OnLoadedAsync(IPluginContext<ITestPlugin> pluginContext, CancellationToken cancellationToken)
         {
-            onLoaded(plugin);
+            onLoaded(pluginContext);
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask OnUnloadingAsync(IPluginContext<ITestPlugin> plugin, CancellationToken cancellationToken)
+        public ValueTask OnUnloadingAsync(IPluginContext<ITestPlugin> pluginContext, CancellationToken cancellationToken)
         {
-            onUnloading(plugin);
+            onUnloading(pluginContext);
             return ValueTask.CompletedTask;
         }
     }

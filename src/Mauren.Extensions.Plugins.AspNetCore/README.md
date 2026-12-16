@@ -162,6 +162,8 @@ In addition to per-request scoping on plugin HTTP endpoints, `@inject` property 
 - **Cross-plugin child components:** A plugin page rendering a child component from another plugin resolves each component's services from its own plugin container (with host-first fallback).
 
 > **Note:** If you register a custom non-keyed `IComponentPropertyActivator`, register it **before** calling `AddPluginEndpoints<TContract>()` or `AddPluginRazorComponents<TContract>()`. If a custom activator is registered **afterward**, call `services.EnsurePluginComponentPropertyActivator()` to re-wrap it; otherwise `MapPluginEndpoints<TContract>()` and `MapPluginRazorComponents<TContract, TRootComponent>()` fail fast with an `InvalidOperationException`. Keyed `IComponentPropertyActivator` registrations are left untouched.
+>
+> **Clean Unloading & ASP.NET Core Static Caches:** ASP.NET Core's Blazor renderer caches per-component metadata in process-static dictionaries (`CascadingParameterState`, `ComponentFactory`, `DefaultComponentActivator`, `RouteView`, `RouteTable`, `ComponentProperties`, and `EndpointComponentState`). On plugin unload, `Mauren.Extensions.Plugins.AspNetCore` performs best-effort targeted eviction of entries belonging only to the unloaded plugin's assemblies so collectible `AssemblyLoadContext` instances can be garbage collected even after rendering Razor pages. Lookups degrade gracefully if a future .NET version renames an internal field.
 
 ## Request service scoping
 
@@ -213,6 +215,51 @@ builder.Services.AddPluginEndpoints<IMyPlugin>(options =>
 
 `UnloadDrainTimeout` is read live via `IOptionsMonitor<PluginEndpointOptions>` on each plugin unload. In-flight requests already admitted to a plugin endpoint are drained up to the configured timeout before container disposal; late requests racing route matching receive `503 Service Unavailable`.
 
+## Dynamic Static Web Assets & Scoped CSS
+
+Plugins can ship static web assets (CSS, JavaScript, images) and Razor CSS isolation bundles (`{AssemblyName}.bundle.scp.css` / `{AssemblyName}.styles.css`) that are served dynamically under `/_content/{AssemblyName}/...` via ASP.NET Core endpoint routing:
+
+```csharp
+builder.Services.AddPluginLoader<IMyPlugin>(builder.Configuration);
+builder.Services.AddPluginStaticAssets<IMyPlugin>();
+
+var app = builder.Build();
+app.MapPluginStaticAssets<IMyPlugin>();
+```
+
+Assets are discovered from:
+
+1. Physical files under `_content/{AssemblyName}/` or `wwwroot/` adjacent to the plugin assembly (`FileShare.ReadWrite | FileShare.Delete`, skipping reparse points and validating against path traversal).
+2. Embedded resources under `wwwroot/` when built with `<GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>` (snapshotted in memory so serving never retains the plugin `Assembly`).
+
+Each asset endpoint supports `GET` and `HEAD`, accurate `Content-Type` headers, strong SHA-256 `ETag`s with `304 Not Modified` handling (`If-None-Match`), immutable caching when requested with a matching `?v={hash}` token, graceful unload draining, and immediate `404 Not Found` on unload.
+
+Inject `IPluginStaticAssets` into your host's `App.razor` or layout component to render cache-busted `<link rel="stylesheet">` tags dynamically as plugins load, reload, or unload:
+
+```razor
+@using Mauren.Extensions.Plugins.AspNetCore
+@implements IDisposable
+@inject IPluginStaticAssets PluginStaticAssets
+
+<head>
+    @foreach (PluginStylesheet sheet in PluginStaticAssets.Stylesheets)
+    {
+        <link rel="stylesheet" href="@sheet.Href" />
+    }
+</head>
+
+@code {
+    protected override void OnInitialized() =>
+        PluginStaticAssets.Changed += OnStaticAssetsChanged;
+
+    private void OnStaticAssetsChanged() =>
+        _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() =>
+        PluginStaticAssets.Changed -= OnStaticAssetsChanged;
+}
+```
+
 ## Registration API Summary
 
 | Method | Target | Description |
@@ -222,6 +269,8 @@ builder.Services.AddPluginEndpoints<IMyPlugin>(options =>
 | `AddPluginRazorComponents<TContract>()` | `IServiceCollection` | Registers `IPluginComponentAssemblies` for `<Router AdditionalAssemblies>`, composite host/plugin `@inject` scoping (SSR, Interactive Server circuits, and child widgets), and plugin unload scope eviction. |
 | `EnsurePluginComponentPropertyActivator()` | `IServiceCollection` | Re-applies plugin component property activation so it decorates the last registered non-keyed `IComponentPropertyActivator` (idempotent when already active). |
 | `MapPluginRazorComponents<TContract, TRootComponent>(configure)` | `IEndpointRouteBuilder` | Dynamically maps routable (`@page`) plugin Razor components inside `TRootComponent` and returns a `PluginRazorComponentsEndpointConventionBuilder` (supporting `.AddInteractiveServerRenderMode()`, `MapGroup`, and standard endpoint conventions). |
+| `AddPluginStaticAssets<TContract>()` | `IServiceCollection` | Registers `IPluginStaticAssets` and the default physical and embedded static web asset discovery providers for `TContract` plugins. |
+| `MapPluginStaticAssets<TContract>()` | `IEndpointRouteBuilder` | Attaches a dedicated dynamic static asset endpoint data source serving `/_content/{AssemblyName}/...` and returns a `PluginEndpointConventionBuilder`. |
 
 ## Related packages
 

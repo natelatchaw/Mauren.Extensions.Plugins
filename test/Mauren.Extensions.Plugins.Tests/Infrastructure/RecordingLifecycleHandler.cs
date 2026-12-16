@@ -16,25 +16,25 @@ internal sealed class RecordingLifecycleHandler<TContract>(
     public List<IPluginContext<TContract>> LoadedPlugins { get; } = [];
     public List<IPluginContext<TContract>> UnloadingPlugins { get; } = [];
 
-    public async ValueTask OnLoadedAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
+    public async ValueTask OnLoadedAsync(IPluginContext<TContract> pluginContext, CancellationToken cancellationToken)
     {
-        LoadedPlugins.Add(plugin);
-        sharedLog?.Enqueue($"{name}:Loaded:{Path.GetFileName(plugin.Id)}");
+        LoadedPlugins.Add(pluginContext);
+        sharedLog?.Enqueue($"{name}:Loaded:{Path.GetFileName(pluginContext.Id)}");
 
         if (onLoaded is not null)
         {
-            await onLoaded(plugin, cancellationToken);
+            await onLoaded(pluginContext, cancellationToken);
         }
     }
 
-    public async ValueTask OnUnloadingAsync(IPluginContext<TContract> plugin, CancellationToken cancellationToken)
+    public async ValueTask OnUnloadingAsync(IPluginContext<TContract> pluginContext, CancellationToken cancellationToken)
     {
-        UnloadingPlugins.Add(plugin);
-        sharedLog?.Enqueue($"{name}:Unloading:{Path.GetFileName(plugin.Id)}");
+        UnloadingPlugins.Add(pluginContext);
+        sharedLog?.Enqueue($"{name}:Unloading:{Path.GetFileName(pluginContext.Id)}");
 
         if (onUnloading is not null)
         {
-            await onUnloading(plugin, cancellationToken);
+            await onUnloading(pluginContext, cancellationToken);
         }
     }
 }

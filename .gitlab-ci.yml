@@ -33,6 +33,7 @@ build:
         VERSION_ARG="-p:VersionSuffix=ci.${CI_PIPELINE_IID}"
       fi
     - dotnet restore "${SOLUTION}"
+    - dotnet format "${SOLUTION}" --verify-no-changes --no-restore
     - dotnet build "${SOLUTION}" --configuration "${CONFIGURATION}" --no-restore ${VERSION_ARG}
     - dotnet pack "${SOLUTION}" --configuration "${CONFIGURATION}" --no-build --output "${PACKAGES_DIR}" ${VERSION_ARG}
   artifacts:

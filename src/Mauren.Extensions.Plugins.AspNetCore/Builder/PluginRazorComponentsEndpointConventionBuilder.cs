@@ -55,14 +55,14 @@ public sealed class PluginRazorComponentsEndpointConventionBuilder : IEndpointCo
         _addRazorConfiguration = addRazorConfiguration;
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     public void Add(Action<EndpointBuilder> convention)
     {
         ArgumentNullException.ThrowIfNull(convention);
         _addConvention.Invoke(convention);
     }
 
-    /// <inheritdoc />
+    /// <inheritdoc/>
     public void Finally(Action<EndpointBuilder> finallyConvention)
     {
         ArgumentNullException.ThrowIfNull(finallyConvention);

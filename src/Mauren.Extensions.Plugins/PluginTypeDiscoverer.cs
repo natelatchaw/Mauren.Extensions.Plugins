@@ -1,7 +1,7 @@
-﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Loader;
+using System;
 using Mauren.Extensions.Plugins.Internal;
 
 namespace Mauren.Extensions.Plugins;
