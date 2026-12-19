@@ -56,14 +56,7 @@ internal static class BlazorStaticCacheEvictor
                 List<Object>? keysToRemove = null;
                 foreach (DictionaryEntry entry in dictionary)
                 {
-                    Type? keyType = entry.Key switch
-                    {
-                        Type directType => directType,
-                        ValueTuple<Type, String> tuple => tuple.Item1,
-                        _ => null,
-                    };
-
-                    if (keyType is not null && assemblySet.Contains(keyType.Assembly))
+                    if (EntryReferencesAssembly(entry, assemblySet))
                     {
                         keysToRemove ??= [];
                         keysToRemove.Add(entry.Key);
@@ -110,6 +103,8 @@ internal static class BlazorStaticCacheEvictor
             (componentsAssembly, typeof(RouteView).FullName ?? "Microsoft.AspNetCore.Components.RouteView", "_layoutAttributeCache"),
             (componentsAssembly, "Microsoft.AspNetCore.Components.Routing.RouteTable", "_routeEntryCache"),
             (componentsAssembly, "Microsoft.AspNetCore.Components.Reflection.ComponentProperties", "_cachedWritersByType"),
+            (componentsAssembly, "Microsoft.AspNetCore.Components.RenderTree.EventArgsTypeCache", "Cache"),
+            (componentsAssembly, "Microsoft.AspNetCore.Components.BindConverter+FormatterDelegateCache", "_cache"),
             (endpointsAssembly, "Microsoft.AspNetCore.Components.Endpoints.EndpointComponentState", "_streamRenderingAttributeByComponentType"),
         ];
 
@@ -125,5 +120,78 @@ internal static class BlazorStaticCacheEvictor
         }
 
         return [.. resolved];
+    }
+
+    /// <summary>
+    /// Determines whether <paramref name="type"/> or any of its element or generic type arguments
+    /// belongs to any assembly in <paramref name="assemblySet"/>.
+    /// </summary>
+    internal static Boolean ReferencesAnyAssembly(Type type, HashSet<Assembly> assemblySet)
+    {
+        if (assemblySet.Contains(type.Assembly))
+        {
+            return true;
+        }
+
+        if (type.HasElementType)
+        {
+            Type? elementType = type.GetElementType();
+            if (elementType is not null && ReferencesAnyAssembly(elementType, assemblySet))
+            {
+                return true;
+            }
+        }
+
+        if (type.IsGenericType)
+        {
+            foreach (Type genericArg in type.GetGenericArguments())
+            {
+                if (ReferencesAnyAssembly(genericArg, assemblySet))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static Boolean EntryReferencesAssembly(DictionaryEntry entry, HashSet<Assembly> assemblySet)
+    {
+        Boolean keyMatches = entry.Key switch
+        {
+            Type directType => ReferencesAnyAssembly(directType, assemblySet),
+            ValueTuple<Type, String> tuple => ReferencesAnyAssembly(tuple.Item1, assemblySet),
+            MethodInfo method => MethodReferencesAnyAssembly(method, assemblySet),
+            _ => false,
+        };
+
+        if (keyMatches)
+        {
+            return true;
+        }
+
+        return entry.Value is Type valueType && ReferencesAnyAssembly(valueType, assemblySet);
+    }
+
+    private static Boolean MethodReferencesAnyAssembly(MethodInfo method, HashSet<Assembly> assemblySet)
+    {
+        if (method.DeclaringType is { } declaringType && ReferencesAnyAssembly(declaringType, assemblySet))
+        {
+            return true;
+        }
+
+        if (method.IsGenericMethod)
+        {
+            foreach (Type genericArg in method.GetGenericArguments())
+            {
+                if (ReferencesAnyAssembly(genericArg, assemblySet))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }
