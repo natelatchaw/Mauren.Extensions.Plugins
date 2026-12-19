@@ -53,7 +53,7 @@ internal sealed class PluginComponentSource<TContract> : IPluginComponentSource
             }
 
             registry.RegisterPlugin(typeof(TContract), pluginContext.Id, pluginContext.Context.Assemblies,
-                pluginContext.Provider);
+                pluginContext.Provider, pluginContext.Context);
         }
 
         return subscription;
@@ -87,7 +87,8 @@ internal sealed class PluginComponentSource<TContract> : IPluginComponentSource
         ValueTask IPluginLifecycleHandler<TContract>.OnLoadedAsync(IPluginContext<TContract> pluginContext,
             CancellationToken cancellationToken)
         {
-            _registry.RegisterPlugin(typeof(TContract), pluginContext.Id, pluginContext.Context.Assemblies, pluginContext.Provider);
+            _registry.RegisterPlugin(typeof(TContract), pluginContext.Id, pluginContext.Context.Assemblies,
+                pluginContext.Provider, pluginContext.Context);
             return ValueTask.CompletedTask;
         }
 
@@ -95,7 +96,7 @@ internal sealed class PluginComponentSource<TContract> : IPluginComponentSource
         ValueTask IPluginLifecycleHandler<TContract>.OnUnloadingAsync(IPluginContext<TContract> pluginContext,
             CancellationToken cancellationToken)
         {
-            return _registry.UnregisterPluginAsync(typeof(TContract), pluginContext.Id);
+            return _registry.UnregisterPluginAsync(typeof(TContract), pluginContext.Id, pluginContext.Context);
         }
     }
 }

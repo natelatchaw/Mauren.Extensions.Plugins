@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -44,6 +46,18 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     private readonly Dictionary<Assembly, IServiceProvider> _assemblyProviders = [];
 
     /// <summary>
+    /// Weak-keyed lookup from active plugin <see cref="AssemblyLoadContext"/> instances to their
+    /// owning plugin root <see cref="IServiceProvider"/>, enabling resolution for lazily loaded
+    /// secondary assemblies.
+    /// </summary>
+    private readonly ConditionalWeakTable<AssemblyLoadContext, IServiceProvider> _alcProviders = new();
+
+    /// <summary>
+    /// Synchronizes Interactive Server type caches with plugin load and unload events.
+    /// </summary>
+    private readonly InteractiveServerTypeCacheSync _typeCacheSync;
+
+    /// <summary>
     /// Immutable snapshot of currently loaded plugin assemblies containing routable Razor components.
     /// </summary>
     private Assembly[] _routableAssemblies = [];
@@ -73,12 +87,21 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     /// <param name="sources">
     /// The contract-specific <see cref="IPluginComponentSource"/> instances to observe.
     /// </param>
-    public PluginComponentRegistry(ILogger<PluginComponentRegistry> logger, IEnumerable<IPluginComponentSource> sources)
+    ///
+    /// <param name="serviceProvider">
+    /// The host <see cref="IServiceProvider"/> used to synchronize Interactive Server type caches,
+    /// or <see langword="null"/> when unavailable.
+    /// </param>
+    public PluginComponentRegistry(
+        ILogger<PluginComponentRegistry> logger,
+        IEnumerable<IPluginComponentSource> sources,
+        IServiceProvider? serviceProvider = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(sources);
 
         _logger = logger;
+        _typeCacheSync = new InteractiveServerTypeCacheSync(serviceProvider);
         _subscriptions = sources
             .Select((IPluginComponentSource source) => source.Attach(this))
             .ToArray();
@@ -120,8 +143,21 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
 
         lock (_lock)
         {
-            return _assemblyProviders.TryGetValue(assembly, out pluginRootProvider);
+            if (_assemblyProviders.TryGetValue(assembly, out pluginRootProvider))
+            {
+                return true;
+            }
         }
+
+        AssemblyLoadContext? alc = AssemblyLoadContext.GetLoadContext(assembly);
+        if (alc is not null && alc != AssemblyLoadContext.Default &&
+            _alcProviders.TryGetValue(alc, out pluginRootProvider))
+        {
+            return true;
+        }
+
+        pluginRootProvider = null;
+        return false;
     }
 
     /// <summary>
@@ -144,8 +180,12 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     /// <param name="pluginRootProvider">
     /// The plugin's root <see cref="IServiceProvider"/>.
     /// </param>
+    ///
+    /// <param name="loadContext">
+    /// The isolated <see cref="AssemblyLoadContext"/> hosting the plugin, if available.
+    /// </param>
     internal void RegisterPlugin(Type contractType, String pluginId, IEnumerable<Assembly> assemblies,
-        IServiceProvider pluginRootProvider)
+        IServiceProvider pluginRootProvider, AssemblyLoadContext? loadContext = null)
     {
         Assembly[] allAssemblies = assemblies.ToArray();
         Assembly[] routableAssemblies = allAssemblies
@@ -154,6 +194,9 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
 
         PluginKey key = new(contractType, pluginId);
         Boolean routableChanged = false;
+        WeakReference<AssemblyLoadContext>? alcRef = loadContext is not null && loadContext != AssemblyLoadContext.Default
+            ? new WeakReference<AssemblyLoadContext>(loadContext)
+            : null;
 
         lock (_lock)
         {
@@ -161,18 +204,29 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
             if (_plugins.TryGetValue(key, out PluginEntry? previous))
             {
                 RemoveAssembliesLocked(previous);
+                if (previous.LoadContext?.TryGetTarget(out AssemblyLoadContext? previousAlc) == true &&
+                    !ReferenceEquals(previousAlc, loadContext))
+                {
+                    _alcProviders.Remove(previousAlc);
+                }
+
                 if (previous.RoutableAssemblies.Length > 0)
                 {
                     routableChanged = true;
                 }
             }
 
-            PluginEntry entry = new(allAssemblies, routableAssemblies, pluginRootProvider);
+            PluginEntry entry = new(allAssemblies, routableAssemblies, pluginRootProvider, alcRef);
             _plugins[key] = entry;
 
             foreach (Assembly assembly in allAssemblies)
             {
                 _assemblyProviders[assembly] = pluginRootProvider;
+            }
+
+            if (loadContext is not null && loadContext != AssemblyLoadContext.Default)
+            {
+                _alcProviders.AddOrUpdate(loadContext, pluginRootProvider);
             }
 
             if (routableAssemblies.Length > 0)
@@ -185,6 +239,8 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
                 RebuildRoutableSnapshotLocked();
             }
         }
+
+        _typeCacheSync.SeedAssemblies(allAssemblies);
 
         if (routableChanged)
         {
@@ -206,16 +262,21 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     /// The unique identifier of the unloading plugin context.
     /// </param>
     ///
+    /// <param name="loadContext">
+    /// The isolated <see cref="AssemblyLoadContext"/> hosting the unloading plugin, if available.
+    /// </param>
+    ///
     /// <returns>
     /// A <see cref="ValueTask"/> that completes after all active scope caches have evicted the unloading plugin
     /// and any <see cref="Changed"/> notifications have been dispatched.
     /// </returns>
-    internal async ValueTask UnregisterPluginAsync(Type contractType, String pluginId)
+    internal async ValueTask UnregisterPluginAsync(Type contractType, String pluginId,
+        AssemblyLoadContext? loadContext = null)
     {
         PluginKey key = new(contractType, pluginId);
         Boolean routableChanged = false;
         IServiceProvider? removedProvider = null;
-        Assembly[] removedAssemblies = [];
+        HashSet<Assembly> assembliesToEvict = [];
         PluginComponentScopeCache[]? scopeCaches = null;
 
         lock (_lock)
@@ -226,7 +287,22 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
             }
 
             removedProvider = removed.Provider;
-            removedAssemblies = removed.AllAssemblies;
+            foreach (Assembly assembly in removed.AllAssemblies)
+            {
+                assembliesToEvict.Add(assembly);
+            }
+
+            AssemblyLoadContext? effectiveAlc = loadContext ??
+                (removed.LoadContext?.TryGetTarget(out AssemblyLoadContext? target) == true ? target : null);
+            if (effectiveAlc is not null)
+            {
+                _alcProviders.Remove(effectiveAlc);
+                foreach (Assembly assembly in effectiveAlc.Assemblies)
+                {
+                    assembliesToEvict.Add(assembly);
+                }
+            }
+
             RemoveAssembliesLocked(removed);
 
             if (removed.RoutableAssemblies.Length > 0)
@@ -251,7 +327,8 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
             }
         }
 
-        BlazorStaticCacheEvictor.EvictAssemblies(removedAssemblies);
+        BlazorStaticCacheEvictor.EvictAssemblies(assembliesToEvict);
+        _typeCacheSync.EvictAssemblies(assembliesToEvict);
 
         if (routableChanged)
         {
@@ -365,6 +442,7 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
             _disposed = true;
             _plugins.Clear();
             _assemblyProviders.Clear();
+            _alcProviders.Clear();
             _routableAssemblies = [];
             _scopeCaches.Clear();
         }
@@ -403,8 +481,13 @@ internal sealed class PluginComponentRegistry : IPluginComponentAssemblies, IDis
     /// <param name="Provider">
     /// The plugin's root <see cref="IServiceProvider"/>.
     /// </param>
+    ///
+    /// <param name="LoadContext">
+    /// Weak reference to the plugin's <see cref="AssemblyLoadContext"/>, if non-default.
+    /// </param>
     private sealed record PluginEntry(
         Assembly[] AllAssemblies,
         Assembly[] RoutableAssemblies,
-        IServiceProvider Provider);
+        IServiceProvider Provider,
+        WeakReference<AssemblyLoadContext>? LoadContext);
 }

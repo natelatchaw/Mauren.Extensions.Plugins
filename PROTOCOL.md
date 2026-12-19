@@ -32,6 +32,6 @@ When the human references any item ID (for example, *"Let's work through `BUG-01
 ## Versioned Roadmaps Convention
 
 - Root [`ROADMAP.md`](ROADMAP.md) always tracks the **active release**.
-- Completed releases are archived under `docs/roadmaps/v{X.Y.Z}.md` (e.g., [`v0.1.0.md`](docs/roadmaps/v0.1.0.md), [`v0.2.0.md`](docs/roadmaps/v0.2.0.md)).
-- Upcoming releases are staged in `docs/roadmaps/v{X.Y.Z}.md` (currently [`v0.4.0.md`](docs/roadmaps/v0.4.0.md)).
+- Completed releases are archived under `docs/roadmaps/v{X.Y.Z}.md` (e.g., [`v0.1.0.md`](docs/roadmaps/v0.1.0.md), [`v0.2.0.md`](docs/roadmaps/v0.2.0.md), [`v0.3.1.md`](docs/roadmaps/v0.3.1.md)).
+- Upcoming releases are staged in `docs/roadmaps/v{X.Y.Z}.md` (none staged yet for `v0.5.0+`).
 - On release, archive `ROADMAP.md` to `docs/roadmaps/v{current}.md` and promote the next-version roadmap to `ROADMAP.md`.

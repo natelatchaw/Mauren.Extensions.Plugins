@@ -222,11 +222,32 @@ internal sealed class PluginComponentPropertyActivator : IComponentPropertyActiv
     /// <see langword="true"/> if the descriptor registers <see cref="PluginComponentPropertyActivator"/>;
     /// otherwise, <see langword="false"/>.
     /// </returns>
-    private static Boolean IsPluginActivatorDescriptor(ServiceDescriptor descriptor) =>
-        descriptor.ServiceType == typeof(IComponentPropertyActivator) &&
-        (descriptor.ImplementationType == typeof(PluginComponentPropertyActivator) ||
-         descriptor.ImplementationInstance is PluginComponentPropertyActivator ||
-         descriptor.ImplementationFactory?.Method.DeclaringType == typeof(PluginComponentPropertyActivator));
+    private static Boolean IsPluginActivatorDescriptor(ServiceDescriptor descriptor)
+    {
+        if (descriptor.ServiceType != typeof(IComponentPropertyActivator))
+        {
+            return false;
+        }
+
+        if (descriptor.ImplementationType == typeof(PluginComponentPropertyActivator) ||
+            descriptor.ImplementationInstance is PluginComponentPropertyActivator)
+        {
+            return true;
+        }
+
+        // Walk DeclaringType chain to match compiler-generated lambda display classes (<>c, <>c__DisplayClass*)
+        for (Type? declaringType = descriptor.ImplementationFactory?.Method.DeclaringType;
+             declaringType is not null;
+             declaringType = declaringType.DeclaringType)
+        {
+            if (declaringType == typeof(PluginComponentPropertyActivator))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Resolves an existing <see cref="IComponentPropertyActivator"/> instance from its captured
